@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import {
   get as apiGet,
+  createRepository,
+  createPolicy,
   Repository,
   Policy,
   RecoveryPoint,
@@ -17,6 +19,13 @@ function App() {
   const [recoveryPoints, setRecoveryPoints] = useState<RecoveryPoint[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [showCreateRepo, setShowCreateRepo] = useState(false);
+  const [showCreatePolicy, setShowCreatePolicy] = useState(false);
+  const [newRepoName, setNewRepoName] = useState('');
+  const [newRepoType, setNewRepoType] = useState('LOCAL');
+  const [newRepoPath, setNewRepoPath] = useState('/var/lib/opendpp/repo');
+  const [newPolicyName, setNewPolicyName] = useState('');
+  const [newPolicyTarget, setNewPolicyTarget] = useState('instance');
 
   useEffect(() => {
     loadOverview();
@@ -78,6 +87,45 @@ function App() {
     }
   };
 
+  const handleCreateRepo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await createRepository({
+        name: newRepoName,
+        type: newRepoType,
+        path: newRepoPath,
+      });
+      setShowCreateRepo(false);
+      setNewRepoName('');
+      setNewRepoPath('/var/lib/opendpp/repo');
+      loadRepositories();
+      setPage('repositories');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao criar repositório');
+    }
+  };
+
+  const handleCreatePolicy = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await createPolicy({
+        name: newPolicyName,
+        target_type: newPolicyTarget,
+        target: 'vm-01',
+        project: 'default',
+        interval_minutes: 1440,
+        retention_count: 7,
+        enabled: true,
+      });
+      setShowCreatePolicy(false);
+      setNewPolicyName('');
+      loadPolicies();
+      setPage('policies');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Erro ao criar política');
+    }
+  };
+
   return (
     <div style={{ minHeight: '100vh', backgroundColor: '#0f172a', color: '#f8fafc' }}>
       <header style={{ padding: '16px 24px', borderBottom: '1px solid #334155', backgroundColor: '#0f172a' }}>
@@ -114,8 +162,23 @@ function App() {
         {!loading && !error && (
           <>
             {page === 'overview' && <OverviewPage data={overview} />}
-            {page === 'repositories' && <RepositoriesList data={repositories} />}
-            {page === 'policies' && <PoliciesList data={policies} />}
+            {page === 'repositories' && (
+              <>
+                <RepositoriesList data={repositories} setShowCreateRepo={setShowCreateRepo} />
+                <CreateRepoForm show={showCreateRepo} onClose={() => setShowCreateRepo(false)} onSubmit={handleCreateRepo}
+                  newName={newRepoName} setNewName={setNewRepoName}
+                  newType={newRepoType} setNewType={setNewRepoType}
+                  newPath={newRepoPath} setNewPath={setNewRepoPath} />
+              </>
+            )}
+            {page === 'policies' && (
+              <>
+                <PoliciesList data={policies} setShowCreatePolicy={setShowCreatePolicy} />
+                <CreatePolicyForm show={showCreatePolicy} onClose={() => setShowCreatePolicy(false)} onSubmit={handleCreatePolicy}
+                  newName={newPolicyName} setNewName={setNewPolicyName}
+                  newTarget={newPolicyTarget} setNewTarget={setNewPolicyTarget} />
+              </>
+            )}
             {page === 'recovery-points' && <RecoveryPointsList data={recoveryPoints} />}
           </>
         )}
@@ -181,11 +244,11 @@ function formatBytes(bytes: number): string {
   return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
 }
 
-function RepositoriesList({ data }: { data: Repository[] }) {
+function RepositoriesList({ data, setShowCreateRepo }: { data: Repository[]; setShowCreateRepo: React.Dispatch<React.SetStateAction<boolean>> }) {
   return (
     <div className="main">
       <div className="section-title">Repositórios</div>
-      <button className="btn btn-primary" style={{ marginBottom: '16px' }}>
+      <button className="btn btn-primary" style={{ marginBottom: '16px' }} onClick={() => setShowCreateRepo(true)}>
         Criar Repositório
       </button>
       <table className="table">
@@ -224,11 +287,11 @@ function RepositoriesList({ data }: { data: Repository[] }) {
   );
 }
 
-function PoliciesList({ data }: { data: Policy[] }) {
+function PoliciesList({ data, setShowCreatePolicy }: { data: Policy[]; setShowCreatePolicy: React.Dispatch<React.SetStateAction<boolean>> }) {
   return (
     <div className="main">
       <div className="section-title">Políticas de Backup</div>
-      <button className="btn btn-primary" style={{ marginBottom: '16px' }}>
+      <button className="btn btn-primary" style={{ marginBottom: '16px' }} onClick={() => setShowCreatePolicy(true)}>
         Criar Política
       </button>
       <table className="table">
@@ -300,6 +363,80 @@ function RecoveryPointsList({ data }: { data: RecoveryPoint[] }) {
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+function CreateRepoForm({ show, onClose, onSubmit, newName, setNewName, newType, setNewType, newPath, setNewPath }: {
+  show: boolean; onClose: () => void; onSubmit: (e: React.FormEvent) => void;
+  newName: string; setNewName: (s: string) => void;
+  newType: string; setNewType: (s: string) => void;
+  newPath: string; setNewPath: (s: string) => void;
+}) {
+  if (!show) return null;
+  return (
+    <div className="main">
+      <div className="card">
+        <div className="card-title">Criar Repositório</div>
+        <form onSubmit={onSubmit}>
+          <div style={{ marginBottom: '12px' }}>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#94a3b8' }}>Nome</label>
+            <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="nome-do-repositorio" />
+          </div>
+          <div style={{ marginBottom: '12px' }}>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#94a3b8' }}>Tipo</label>
+            <select className="input" value={newType} onChange={(e) => setNewType(e.target.value)}>
+              <option value="LOCAL">LOCAL</option>
+              <option value="NFS">NFS</option>
+              <option value="S3">S3</option>
+              <option value="S3_COMPATIBLE">S3 Compatible</option>
+              <option value="CEPH">Ceph</option>
+            </select>
+          </div>
+          <div style={{ marginBottom: '16px' }}>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#94a3b8' }}>Caminho</label>
+            <input className="input" value={newPath} onChange={(e) => setNewPath(e.target.value)} placeholder="/var/lib/opendpp/repo" />
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button className="btn btn-primary" type="submit">Criar</button>
+            <button className="btn btn-secondary" type="button" onClick={onClose}>Cancelar</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function CreatePolicyForm({ show, onClose, onSubmit, newName, setNewName, newTarget, setNewTarget }: {
+  show: boolean; onClose: () => void; onSubmit: (e: React.FormEvent) => void;
+  newName: string; setNewName: (s: string) => void;
+  newTarget: string; setNewTarget: (s: string) => void;
+}) {
+  if (!show) return null;
+  return (
+    <div className="main">
+      <div className="card">
+        <div className="card-title">Criar Política de Backup</div>
+        <form onSubmit={onSubmit}>
+          <div style={{ marginBottom: '12px' }}>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#94a3b8' }}>Nome</label>
+            <input className="input" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="nome-da-policy" />
+          </div>
+          <div style={{ marginBottom: '12px' }}>
+            <label style={{ display: 'block', marginBottom: '4px', fontSize: '13px', color: '#94a3b8' }}>Tipo de Alvo</label>
+            <select className="input" value={newTarget} onChange={(e) => setNewTarget(e.target.value)}>
+              <option value="instance">Instância</option>
+              <option value="all">Todas as Instâncias</option>
+            </select>
+          </div>
+          <div style={{ marginBottom: '16px' }}>
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button className="btn btn-primary" type="submit">Criar</button>
+              <button className="btn btn-secondary" type="button" onClick={onClose}>Cancelar</button>
+            </div>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

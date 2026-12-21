@@ -31,6 +31,16 @@ export async function del(path: string): Promise<void> {
   if (!res.ok) throw new Error(`DELETE ${path} failed: ${res.status}`);
 }
 
+export async function createRepository(body: Partial<Repository>): Promise<Repository> {
+  const res = await post('/repositories', body);
+  return res as Repository;
+}
+
+export async function createPolicy(body: Partial<Policy>): Promise<Policy> {
+  const res = await post('/policies', body);
+  return res as Policy;
+}
+
 export interface Repository {
   id: string;
   name: string;
