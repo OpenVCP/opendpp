@@ -1,0 +1,20 @@
+#!/sbin/openrc-run
+
+description="OpenDPP Engine - Backup & Disaster Recovery Engine"
+depend() {
+    need net
+    after firewall
+}
+
+start() {
+    ebegin "Starting OpenDPP Engine"
+    start-stop-daemon --start --exec /usr/libexec/opendpp/openvcp-engine \
+        -- --preflight
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping OpenDPP Engine"
+    start-stop-daemon --stop --exec /usr/libexec/opendpp/openvcp-engine
+    eend $?
+}

@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+
+description="OpenDPP Manager - Backup & Disaster Recovery Manager"
+depend() {
+    need net
+    after firewall openvcp-engine
+}
+
+start() {
+    ebegin "Starting OpenDPP Manager"
+    start-stop-daemon --start --exec /usr/libexec/opendpp/openvcp-manager
+    eend $?
+}
+
+stop() {
+    ebegin "Stopping OpenDPP Manager"
+    start-stop-daemon --stop --exec /usr/libexec/opendpp/openvcp-manager
+    eend $?
+}

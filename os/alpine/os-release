@@ -1,5 +1,5 @@
-NAME="OpenVCP Backup"
-ID=openvcp-backup
+NAME="OpenDPP"
+ID=openccp
 ID_LIKE=alpine
-PRETTY_NAME="OpenVCP Backup (development)"
-HOME_URL="https://github.com/OpenVCP/openvcp-backup"
+PRETTY_NAME="Open Data Processing Platform"
+HOME_URL="https://github.com/OpenVCP/opendpp"
