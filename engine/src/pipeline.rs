@@ -32,9 +32,7 @@ impl ProcessedChunk {
         if self.is_duplicate {
             0
         } else {
-            self.encrypted_length
-                .or(Some(self.compressed_length))
-                .unwrap_or(self.length)
+            self.encrypted_length.unwrap_or(self.compressed_length)
         }
     }
 }

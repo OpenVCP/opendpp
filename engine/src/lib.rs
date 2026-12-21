@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod dedup;
 pub mod manifest;
 pub mod pipeline;
+pub mod storage;
 pub mod verification;
 
 pub use chunker::{Chunk, Chunker, ChunkingStrategy};
@@ -20,6 +21,7 @@ pub use crypto::Crypto;
 pub use dedup::DedupIndex;
 pub use manifest::Manifest;
 pub use pipeline::BackupPipeline;
+pub use storage::LocalStorage;
 pub use verification::Verifier;
 
 #[cfg(test)]
