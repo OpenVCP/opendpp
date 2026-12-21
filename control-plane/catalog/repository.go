@@ -3,12 +3,11 @@ package catalog
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
-	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -67,7 +66,7 @@ func (q *Queries) GetRepository(ctx context.Context, id uuid.UUID) (*Repository,
 		FROM backup_repository WHERE id = $1`, id).Scan(
 		&r.ID, &r.Name, &r.Description, &r.Type, &r.Endpoint, &r.Path, &r.Capacity, &r.FreeSpace, &r.Encryption, &r.Compression, &r.Immutable, &r.Status, &r.CreatedAt, &r.UpdatedAt)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("cannot get repository: %w", err)
@@ -117,7 +116,7 @@ func (q *Queries) GetPolicy(ctx context.Context, id uuid.UUID) (*Policy, error) 
 		FROM backup_policy WHERE id = $1`, id).Scan(
 		&p.ID, &p.Name, &p.Description, &p.TargetType, &p.Target, &p.Project, &p.IntervalMin, &p.Cron, &p.RetentionCnt, &p.Enabled, &p.Status, &p.LastStatus, &p.LastError, &p.LastRunAt, &p.CreatedAt, &p.UpdatedAt)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("cannot get policy: %w", err)
@@ -141,7 +140,7 @@ func (q *Queries) CreateRecoveryPoint(ctx context.Context, rp RecoveryPoint) (uu
 
 // ListRecoveryPoints retorna recovery points, opcionalmente filtrados por policy.
 func (q *Queries) ListRecoveryPoints(ctx context.Context, policyID *uuid.UUID) ([]RecoveryPoint, error) {
-	var rows *sql.Rows
+	var rows pgx.Rows
 	var err error
 	if policyID != nil {
 		rows, err = q.pool.Query(ctx, `

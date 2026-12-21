@@ -11,7 +11,6 @@ import (
 	"strings"
 
 	"github.com/OpenVCP/opendpp/control-plane/catalog"
-	"github.com/OpenVCP/opendpp/control-plane/database"
 )
 
 var (
