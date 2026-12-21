@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/OpenVCP/opendpp/control-plane/catalog"
@@ -259,6 +260,98 @@ func New(auth Auth, cat Catalog) http.Handler {
 	})
 	protected("GET /api/v1/recovery-points/{id}/download", func(w http.ResponseWriter, r *http.Request, _ Scope) {
 		notImplemented(w, "GET /api/v1/recovery-points/{id}/download")
+	})
+
+	// ===== Jobs =====
+	protected("GET /api/v1/jobs", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		jobs, err := cat.ListJobs(r.Context())
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{"data": jobs})
+	})
+	protected("POST /api/v1/jobs", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		var j catalog.Job
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&j); err != nil {
+			badRequest(w, "invalid request body")
+			return
+		}
+		id, err := cat.CreateJob(r.Context(), j)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusCreated, map[string]any{"message": "Job created", "id": id})
+	})
+	protected("GET /api/v1/jobs/{id}", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		notImplemented(w, "GET /api/v1/jobs/{id}")
+	})
+
+	// ===== Runs =====
+	protected("GET /api/v1/runs", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		var jobID *uuid.UUID
+		if jid := r.URL.Query().Get("jobId"); jid != "" {
+			parsed, err := uuid.Parse(jid)
+			if err != nil {
+				badRequest(w, "invalid jobId")
+				return
+			}
+			jobID = &parsed
+		}
+		runs, err := cat.ListRuns(r.Context(), jobID)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{"data": runs})
+	})
+	protected("POST /api/v1/runs", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		var run catalog.Run
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&run); err != nil {
+			badRequest(w, "invalid request body")
+			return
+		}
+		id, err := cat.CreateRun(r.Context(), run)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusCreated, map[string]any{"message": "Run created", "id": id})
+	})
+
+	// ===== Restores =====
+	protected("GET /api/v1/restores", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		notImplemented(w, "GET /api/v1/restores")
+	})
+	protected("POST /api/v1/restores", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		var rj catalog.RestoreJob
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&rj); err != nil {
+			badRequest(w, "invalid request body")
+			return
+		}
+		id, err := cat.CreateRestoreJob(r.Context(), rj)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusCreated, map[string]any{"message": "Restore created", "id": id})
+	})
+
+	// ===== Audit =====
+	protected("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		limit := 100
+		if l := r.URL.Query().Get("limit"); l != "" {
+			if parsed, err := strconv.Atoi(l); err == nil && parsed > 0 {
+				limit = parsed
+			}
+		}
+		audits, err := cat.ListAudit(r.Context(), limit)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{"data": audits})
 	})
 
 	// ===== Repositories =====
