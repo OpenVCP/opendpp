@@ -216,6 +216,18 @@ func (q *Queries) CreateRecoveryPoint(ctx context.Context, rp RecoveryPoint) (uu
 	return id, nil
 }
 
+// DeleteRecoveryPoint remove um recovery point pelo ID.
+func (q *Queries) DeleteRecoveryPoint(ctx context.Context, id uuid.UUID) error {
+	result, err := q.pool.Exec(ctx, `DELETE FROM recovery_point WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("cannot delete recovery point: %w", err)
+	}
+	if result.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ListRecoveryPoints retorna recovery points, opcionalmente filtrados por policy.
 func (q *Queries) ListRecoveryPoints(ctx context.Context, policyID *uuid.UUID) ([]RecoveryPoint, error) {
 	var rows pgx.Rows
