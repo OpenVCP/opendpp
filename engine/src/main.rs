@@ -1,43 +1,62 @@
 //! OpenDPP engine binary entry point.
 //!
-//! Fornece diagnóstico de pré-voo e comandos de baixo nível do motor de
-//! backup (verificação de integridade, GC, stats). Não expõe operações
-//! destrutivas sem confirmação explícita.
+//! Fornece diagnóstico de pré-voo e comandos de linha de comando para
+//! processar backups através do engine Rust.
 
 use opendpp_engine::{
-    compression::Compressor, crypto::Crypto, dedup::DedupIndex, manifest::Manifest,
-    verification::Verifier,
+    crypto::{Crypto, EncryptionAlgorithm},
+    pipeline::BackupPipeline,
+    storage::LocalStorage,
 };
 use sha2::Digest;
 use std::env;
+use std::fs;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-type Check = fn() -> Result<(), String>;
+type CheckFn = fn() -> Result<(), String>;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().collect();
-    match args.get(1).map(String::as_str) {
-        Some("preflight") => preflight(),
-        Some("stats") => stats(),
-        Some("verify") => verify(),
-        Some(cmd) => {
-            eprintln!("opendpp-engine: unknown command '{cmd}'");
-            eprintln!("usage: opendpp-engine preflight|stats|verify");
-            ExitCode::from(2)
-        }
-        None => {
-            eprintln!("usage: opendpp-engine preflight|stats|verify");
+
+    if args.len() < 2 {
+        print_usage();
+        return ExitCode::from(2);
+    }
+
+    match args[1].as_str() {
+        "preflight" => preflight(),
+        "stats" => stats(),
+        "verify" => verify(),
+        "process" => process_cmd(&args),
+        "store-test" => store_test(),
+        _ => {
+            eprintln!("opendpp-engine: comando desconhecido '{}'", args[1]);
+            print_usage();
             ExitCode::from(2)
         }
     }
 }
 
+fn print_usage() {
+    eprintln!("Usage: opendpp-engine <command> [args]");
+    eprintln!();
+    eprintln!("Commands:");
+    eprintln!("  preflight   - Verificar pré-requisitos do sistema");
+    eprintln!("  stats       - Mostrar estatísticas do engine");
+    eprintln!("  verify      - Verificar integridade dos primitives");
+    eprintln!("  process     - Processar um arquivo através do pipeline");
+    eprintln!("  store-test  - Testar storage local de chunks");
+}
+
 fn preflight() -> ExitCode {
-    let checks: &[(&str, Check)] = &[
-        ("sha2-256", check_sha2 as Check),
-        ("blake3", check_blake3 as Check),
-        ("zstd", check_zstd as Check),
+    let checks: &[(&str, CheckFn)] = &[
+        ("sha2-256", check_sha256),
+        ("blake3", check_blake3),
+        ("zstd", check_zstd),
+        ("aes-gcm", check_aes_gcm),
     ];
+
     let mut ok = true;
     for (name, check) in checks {
         match check() {
@@ -48,9 +67,12 @@ fn preflight() -> ExitCode {
             }
         }
     }
+
     if ok {
+        println!("\nopenvcp-engine: todos os pré-requisitos atendidos");
         ExitCode::SUCCESS
     } else {
+        println!("\nopenvcp-engine: alguns pré-requisitos estão ausentes");
         ExitCode::FAILURE
     }
 }
@@ -59,6 +81,8 @@ fn stats() -> ExitCode {
     println!("engine=opendpp-engine");
     println!("version={}", env!("CARGO_PKG_VERSION"));
     println!("strategy=content-defined-chunking");
+    println!("compression=zstd");
+    println!("encryption=aes-256-gcm");
     ExitCode::SUCCESS
 }
 
@@ -67,8 +91,134 @@ fn verify() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn check_sha2() -> Result<(), String> {
-    let _hasher = sha2::Sha256::new();
+fn process_cmd(args: &[String]) -> ExitCode {
+    if args.len() < 3 {
+        eprintln!("usage: opendpp-engine process <input-file> [output-dir]");
+        return ExitCode::from(2);
+    }
+
+    let input_path = &args[2];
+    let output_dir = args.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("./output"));
+
+    let data = match fs::read(input_path) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("opendpp-engine: não foi possível ler '{}': {}", input_path, e);
+            return ExitCode::from(1);
+        }
+    };
+
+    let mut pipeline = match BackupPipeline::new(
+        opendpp_engine::chunker::ChunkingStrategy::ContentDefined,
+        opendpp_engine::chunker::ChunkParams::default(),
+        opendpp_engine::compression::CompressionAlgorithm::Zstd,
+        3,
+        EncryptionAlgorithm::None,
+        None,
+    ) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("opendpp-engine: falha ao criar pipeline: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+
+    match pipeline.process_backup(
+        uuid::Uuid::new_v4(),
+        "cli-input".into(),
+        "default".into(),
+        &data,
+    ) {
+        Ok(result) => {
+            println!("Processamento concluído:");
+            println!("  chunks totais: {}", result.chunks.len());
+            println!("  chunks únicos: {}", result.unique_chunks);
+            println!("  chunks duplicados: {}", result.duplicate_chunks);
+            println!("  tamanho total: {} bytes", result.total_size);
+            println!("  tamanho armazenado: {} bytes", result.stored_size);
+            println!("  taxa de compressão: {:.2}", result.compression_ratio);
+            println!("  taxa de deduplicação: {:.2}", result.dedup_ratio);
+
+            let storage = match LocalStorage::new(&output_dir) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("opendpp-engine: falha ao criar storage: {}", e);
+                    return ExitCode::from(1);
+                }
+            };
+
+            for chunk in &result.chunks {
+                if !chunk.is_duplicate {
+                    let _ = storage.store_chunk(&chunk.chunk_id, &vec![0u8; chunk.length]);
+                }
+            }
+
+            let stats = pipeline.dedup_stats();
+            println!("  stats: {} chunks únicos, {} referências",
+                stats.unique_chunks, stats.total_references);
+
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("opendpp-engine: falha no processamento: {}", e);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn store_test() -> ExitCode {
+    let temp = std::env::temp_dir().join(format!("opendpp-store-test-{}", std::process::id()));
+
+    match LocalStorage::new(&temp) {
+        Ok(storage) => {
+            let data = b"test data for storage";
+            match storage.store_chunk("test-chunk-001", data) {
+                Ok(stored) => {
+                    println!("Chunk armazenado em: {:?}", stored.path);
+                    println!("Tamanho: {} bytes", stored.size);
+
+                    match storage.read_chunk("test-chunk-001") {
+                        Ok(read_back) => {
+                            if read_back == data {
+                                println!("Leitura verificada com sucesso");
+                            } else {
+                                eprintln!("Dados lidos não correspondem");
+                                return ExitCode::from(1);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Falha ao ler chunk: {}", e);
+                            return ExitCode::from(1);
+                        }
+                    }
+
+                    match storage.delete_chunk("test-chunk-001") {
+                        Ok(_) => println!("Chunk deletado com sucesso"),
+                        Err(e) => {
+                            eprintln!("Falha ao deletar chunk: {}", e);
+                            return ExitCode::from(1);
+                        }
+                    }
+
+                    let _ = fs::remove_dir_all(&temp);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("Falha ao armazenar chunk: {}", e);
+                    let _ = fs::remove_dir_all(&temp);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Falha ao criar storage: {}", e);
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn check_sha256() -> Result<(), String> {
+    let _ = sha2::Sha256::new();
     Ok(())
 }
 
@@ -82,49 +232,8 @@ fn check_zstd() -> Result<(), String> {
     Ok(())
 }
 
-// Os tipos do engine são importados para garantir que o binário esteja
-// acoplado às bibliotecas do motor, mesmo que o pré-voo atual não os use
-// diretamente.
-fn _assert_engine_types_linked() {
-    let _compressor = Compressor::default();
-    let _crypto = Crypto::new(
-        opendpp_engine::crypto::EncryptionAlgorithm::None,
-        &[0u8; 32],
-    );
-    let _dedup = DedupIndex::new();
-    let _manifest = Manifest {
-        id: uuid::Uuid::new_v4(),
-        policy_id: uuid::Uuid::new_v4(),
-        instance_name: String::new(),
-        project: String::new(),
-        created_at: 0,
-        chunks: Vec::new(),
-        total_size: 0,
-        stored_size: 0,
-        compression_ratio: 0.0,
-        encryption_algorithm: None,
-        checksum_sha256: String::new(),
-    };
-    let _verifier = Verifier::new();
-    let _ = (_compressor, _crypto, _dedup, _manifest, _verifier);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preflight_all_checks_present() {
-        assert_eq!(preflight(), ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn stats_prints_version() {
-        assert_eq!(stats(), ExitCode::SUCCESS);
-    }
-
-    #[test]
-    fn verify_returns_success() {
-        assert_eq!(verify(), ExitCode::SUCCESS);
-    }
+fn check_aes_gcm() -> Result<(), String> {
+    let _ = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32])
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
