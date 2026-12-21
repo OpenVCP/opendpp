@@ -1,0 +1,661 @@
+openapi: 3.0.3
+info:
+  title: OpenDPP API
+  version: 0.1.0-dev
+  description: |
+    Contrato v0 do OpenDPP (Open Data Protection Platform): a camada de backup
+    e disaster recovery do ecossistema OpenVCP. Contrato congelado antes da
+    implementação; todos os endpoints de dados respondem 501 NOT_IMPLEMENTED
+    explícito até o v0.1.0. Somente health checks estão ativos.
+    O envelope de histórico segue o padrão OpenVCP ({"data": [...]}, limit 1..500).
+    Nenhum dado de backup reside no PostgreSQL: somente metadados/catálogo.
+servers:
+  - url: http://127.0.0.1:8084
+    description: Loopback apenas; a exposição exige TLS e identidade de serviço decididas no contrato de integração.
+paths:
+  /health/live:
+    get:
+      operationId: healthLive
+      summary: Sinal de vida do processo
+      responses:
+        '200':
+          description: Processo ativo
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ok
+  /health/ready:
+    get:
+      operationId: healthReady
+      summary: Prontidão do serviço
+      description: Valida banco de metadados, scheduler e workers.
+      responses:
+        '200':
+          description: Serviço pronto
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ready
+        '503':
+          description: Serviço não pronto
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sessão de administração do OpenDPP
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: {type: string, minLength: 1}
+                password: {type: string, format: password, writeOnly: true, minLength: 1}
+      responses:
+        '200':
+          description: Sessão
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401':
+          description: Credenciais recusadas
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Detail'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/policies:
+    get:
+      operationId: listPolicies
+      summary: Políticas de backup
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Lista de políticas
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/Policy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    post:
+      operationId: createPolicy
+      summary: Criar política de backup
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PolicyCreate'}
+      responses:
+        '201':
+          description: Política criada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Policy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/policies/{id}:
+    get:
+      operationId: getPolicy
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Política
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Policy'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    put:
+      operationId: updatePolicy
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/PolicyUpdate'}
+      responses:
+        '200':
+          description: Política atualizada
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Policy'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    delete:
+      operationId: deletePolicy
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Política removida
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/policies/{id}/run:
+    post:
+      operationId: runPolicy
+      summary: Executar política sob demanda
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '202':
+          description: Execução enfileirada
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/recovery-points:
+    get:
+      operationId: listRecoveryPoints
+      summary: Recovery points
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Lista de recovery points
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/RecoveryPoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/recovery-points/{id}:
+    get:
+      operationId: getRecoveryPoint
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Recovery point
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RecoveryPoint'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    delete:
+      operationId: deleteRecoveryPoint
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Recovery point removido
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/recovery-points/{id}/download:
+    get:
+      operationId: downloadRecoveryPoint
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Arquivo do recovery point
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/recovery-points/{id}/restore:
+    post:
+      operationId: restoreRecoveryPoint
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RestoreRequest'}
+      responses:
+        '202':
+          description: Restore enfileirado
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/repositories:
+    get:
+      operationId: listRepositories
+      summary: Repositórios de backup
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Lista de repositories
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/Repository'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    post:
+      operationId: createRepository
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepositoryCreate'}
+      responses:
+        '201':
+          description: Repository criado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Repository'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/repositories/{id}:
+    get:
+      operationId: getRepository
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Repository
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Repository'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    put:
+      operationId: updateRepository
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RepositoryUpdate'}
+      responses:
+        '200':
+          description: Repository atualizado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Repository'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+    delete:
+      operationId: deleteRepository
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Repository removido
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/repositories/{id}/test:
+    post:
+      operationId: testRepository
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Repository acessível
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/repositories/{id}/verify:
+    post:
+      operationId: verifyRepository
+      security: [{bearer: []}]
+      parameters:
+        - $ref: '#/components/parameters/Id'
+      responses:
+        '200':
+          description: Integridade do repository verificada
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/instances:
+    get:
+      operationId: listInstances
+      summary: Instâncias protegíveis (Incus)
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Instâncias disponíveis para backup
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items: {$ref: '#/components/schemas/Instance'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/overview:
+    get:
+      operationId: getOverview
+      summary: Visão geral de proteção de dados
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Métricas gerais de backup
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Overview'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/health:
+    get:
+      operationId: getHealth
+      summary: Saúde detalhada do serviço
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Status detalhado
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Health'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/metrics:
+    get:
+      operationId: getMetrics
+      summary: Métricas em formato Prometheus
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Métricas
+          content:
+            text/plain:
+              schema:
+                type: string
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/dr/restore:
+    post:
+      operationId: drRestore
+      summary: Disaster recovery restore
+      security: [{bearer: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/DRRestoreRequest'}
+      responses:
+        '202':
+          description: DR restore iniciado
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+  /api/v1/dr/overview:
+    get:
+      operationId: drOverview
+      security: [{bearer: []}]
+      responses:
+        '200':
+          description: Visão geral de DR
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DROverview'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '501': {$ref: '#/components/responses/NotImplemented'}
+components:
+  securitySchemes:
+    bearer: {type: http, scheme: bearer, bearerFormat: JWT}
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: {type: string, minLength: 1, maxLength: 128}
+  responses:
+    BadRequest: {description: Entrada inválida}
+    Unauthorized: {description: Sessão ausente ou inválida}
+    Forbidden: {description: Permissão insuficiente}
+    NotFound: {description: Recurso inexistente}
+    Conflict: {description: Nome ou recurso já em uso}
+    NotImplemented:
+      description: Contrato congelado; implementação pendente (v0.1.0)
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/NotImplemented'}
+  schemas:
+    Detail:
+      type: object
+      required: [detail]
+      properties:
+        detail: {type: string}
+    NotImplemented:
+      type: object
+      required: [detail, route]
+      properties:
+        detail: {type: string, enum: [NOT_IMPLEMENTED]}
+        route: {type: string}
+    Session:
+      type: object
+      required: [token, user]
+      properties:
+        token: {type: string}
+        user:
+          type: object
+          required: [id, username, roles]
+          properties:
+            id: {type: string}
+            username: {type: string}
+            displayName: {type: string}
+            email: {type: string}
+            roles: {type: array, items: {type: string}}
+    Policy:
+      type: object
+      required: [id, name, target_type, project, interval_minutes, retention_count, enabled, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string}
+        target_type: {type: string, enum: [instance, all]}
+        target: {type: string}
+        project: {type: string}
+        interval_minutes: {type: integer, minimum: 1}
+        cron: {type: string, nullable: true}
+        retention_count: {type: integer, minimum: 0}
+        enabled: {type: boolean}
+        status: {type: string, enum: [idle, running, error]}
+        last_status: {type: string, nullable: true}
+        last_error: {type: string, nullable: true}
+        last_run_at: {type: string, format: date-time, nullable: true}
+        created_at: {type: string, format: date-time}
+    PolicyCreate:
+      type: object
+      required: [name, target_type, project]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        description: {type: string, maxLength: 500}
+        target_type: {type: string, enum: [instance, all]}
+        target: {type: string, maxLength: 128}
+        project: {type: string, minLength: 1, maxLength: 128}
+        interval_minutes: {type: integer, minimum: 1, default: 1440}
+        cron: {type: string, maxLength: 64, nullable: true}
+        retention_count: {type: integer, minimum: 0, default: 7}
+        enabled: {type: boolean, default: true}
+    PolicyUpdate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        description: {type: string, maxLength: 500}
+        target_type: {type: string, enum: [instance, all]}
+        target: {type: string, maxLength: 128}
+        project: {type: string, minLength: 1, maxLength: 128}
+        interval_minutes: {type: integer, minimum: 1}
+        cron: {type: string, maxLength: 64, nullable: true}
+        retention_count: {type: integer, minimum: 0}
+        enabled: {type: boolean}
+    RecoveryPoint:
+      type: object
+      required: [id, policy_id, instance_name, project, archive_size, status, created_at]
+      properties:
+        id: {type: string}
+        policy_id: {type: string}
+        instance_name: {type: string}
+        project: {type: string}
+        archive_path: {type: string, nullable: true}
+        archive_size: {type: integer, minimum: 0}
+        status: {type: string, enum: [running, completed, failed]}
+        error: {type: string, nullable: true}
+        snapshot_name: {type: string, nullable: true}
+        image_fingerprint: {type: string, nullable: true}
+        created_at: {type: string, format: date-time}
+        completed_at: {type: string, format: date-time, nullable: true}
+    Repository:
+      type: object
+      required: [id, name, type, endpoint, path, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        description: {type: string, nullable: true}
+        type: {type: string, enum: [LOCAL, NFS, S3, S3_COMPATIBLE, CEPH]}
+        endpoint: {type: string, nullable: true}
+        path: {type: string}
+        capacity: {type: integer, format: int64, nullable: true}
+        free_space: {type: integer, format: int64, nullable: true}
+        encryption: {type: boolean}
+        compression: {type: boolean}
+        immutable: {type: boolean}
+        status: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    RepositoryCreate:
+      type: object
+      required: [name, type, path]
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        description: {type: string, maxLength: 500}
+        type: {type: string, enum: [LOCAL, NFS, S3, S3_COMPATIBLE, CEPH]}
+        endpoint: {type: string, nullable: true}
+        path: {type: string}
+        encryption: {type: boolean, default: false}
+        compression: {type: boolean, default: false}
+        immutable: {type: boolean, default: false}
+    RepositoryUpdate:
+      type: object
+      properties:
+        name: {type: string, minLength: 1, maxLength: 128}
+        description: {type: string, maxLength: 500}
+        endpoint: {type: string, nullable: true}
+        path: {type: string}
+        encryption: {type: boolean}
+        compression: {type: boolean}
+        immutable: {type: boolean}
+    Instance:
+      type: object
+      required: [id, name, project, type, status]
+      properties:
+        id: {type: string}
+        name: {type: string}
+        project: {type: string}
+        type: {type: string, enum: [container, vm]}
+        status: {type: string}
+        last_seen: {type: string, format: date-time, nullable: true}
+    RestoreRequest:
+      type: object
+      properties:
+        target_name: {type: string, maxLength: 128}
+        overwrite: {type: boolean, default: false}
+        target_project: {type: string, maxLength: 128}
+    DRRestoreRequest:
+      type: object
+      required: [recovery_point_id]
+      properties:
+        recovery_point_id: {type: string}
+        target_name: {type: string, maxLength: 128}
+        overwrite: {type: boolean, default: false}
+    Overview:
+      type: object
+      required: [policies, policies_active, recovery_points, running, total_bytes, last_recovery_point]
+      properties:
+        policies: {type: integer, minimum: 0}
+        policies_active: {type: integer, minimum: 0}
+        recovery_points: {type: integer, minimum: 0}
+        running: {type: integer, minimum: 0}
+        total_bytes: {type: integer, format: int64, minimum: 0}
+        last_recovery_point: {type: string, format: date-time, nullable: true}
+        store: {type: object}
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: {type: string, enum: [UP, DOWN, DEGRADED]}
+        database: {type: string}
+        scheduler: {type: string}
+        workers: {type: string}
+        repositories: {type: object}
+        engine: {type: string}
+    DROverview:
+      type: object
+      required: [recovery_points, total_bytes, protected_instances, policies_active, last_recovery_point]
+      properties:
+        recovery_points: {type: integer, minimum: 0}
+        total_bytes: {type: integer, format: int64, minimum: 0}
+        protected_instances: {type: integer, minimum: 0}
+        policies_active: {type: integer, minimum: 0}
+        last_recovery_point: {type: string, format: date-time, nullable: true}

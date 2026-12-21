@@ -1,0 +1,5 @@
+NAME="OpenVCP Backup"
+ID=openvcp-backup
+ID_LIKE=alpine
+PRETTY_NAME="OpenVCP Backup (development)"
+HOME_URL="https://github.com/OpenVCP/openvcp-backup"
