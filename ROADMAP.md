@@ -19,24 +19,27 @@ Princípios de desenvolvimento:
 
 ## 1. Marcos de versão
 
-### v0.1 - Contrato e esqueleto (planejado)
+### v0.1 — Contrato e esqueleto (concluído)
 
-- [ ] Contrato OpenAPI v1 congelado (`api/openapi/v1.yaml`)
-- [ ] Boundary Rust com 501 NOT_IMPLEMENTED explícito em todos os endpoints de tenant
-- [ ] Health checks `/health/live` e `/health/ready`
-- [ ] Testes de contrato (rotas, status, envelopes)
-- [ ] CI verde (gofmt-equivalente: cargo fmt, clippy, cargo test, cargo build)
-- [ ] Binário estático `opendpp` para Alpine x86_64 (musl)
+- [x] Contrato OpenAPI v1 congelado (`api/openapi/v1.yaml`)
+- [x] Boundary Rust com 501 NOT_IMPLEMENTED explícito em todos os endpoints de tenant
+- [x] Health checks `/health/live` e `/health/ready`
+- [x] Testes de contrato (rotas, status, envelopes)
+- [x] CI verde (cargo fmt, clippy, cargo test, cargo build)
+- [x] Binário estático `opendpp` para Alpine x86_64 (musl)
 
-### v0.2 - Catálogo e store (planejado)
+### v0.2 — Catálogo e store (em desenvolvimento)
 
-- [ ] Modelos de dados no PostgreSQL (`migrations/`)
-- [ ] Repositórios locais (create, list, test, stats)
-- [ ] Policies CRUD (create, read, update, delete, clone)
-- [ ] Endpoints de overview, health e métricas básicas
+- [x] Modelos de dados no PostgreSQL (`migrations/V001` a `V003`)
+- [x] Backend Go com `control-plane/` (database, catalog, API handlers)
+- [x] Frontend React + TypeScript (`frontend/openvcp-dpp-ui/`)
+- [x] Repositórios locais (create, list, test, stats) — contrato definido
+- [x] Policies CRUD (create, read, update, delete, clone) — contrato definido
+- [x] Endpoints de overview, health e métricas básicas — contrato definido
 - [ ] Testes de integração com banco descartável
+- [ ] CI incluindo Go vet/build e frontend build/test
 
-### v0.3 - Engine e agendamento (planejado)
+### v0.3 — Engine e agendamento (planejado)
 
 - [ ] Fila de jobs e pool de workers assíncronos
 - [ ] Scheduler de políticas (intervalo e cron)
@@ -44,14 +47,14 @@ Princípios de desenvolvimento:
 - [ ] Registro de BackupRun
 - [ ] Testes de concorrência e idempotência
 
-### v0.4 - Fonte Incus (planejado)
+### v0.4 — Fonte Incus (planejado)
 
 - [ ] Provider Incus: listar instâncias, snapshots, export, restore
 - [ ] Criação de snapshot por política
 - [ ] Exportação de snapshot para arquivo do repository
 - [ ] Testes com Incus real/mock
 
-### v0.5 - Retenção e restore (planejado)
+### v0.5 — Retenção e restore (planejado)
 
 - [ ] Engine de retenção (dry-run e execução)
 - [ ] Restore como nova instância (overwrite explícito)
@@ -59,7 +62,7 @@ Princípios de desenvolvimento:
 - [ ] Download de recovery point
 - [ ] Testes de falha e recuperação de worker
 
-### v0.6 - Verificação, métricas e auditoria (planejado)
+### v0.6 — Verificação, métricas e auditoria (planejado)
 
 - [ ] Verificação de integridade (quick/full)
 - [ ] Métricas Prometheus (backup_total, bytes, duração, repository capacity)
@@ -77,8 +80,6 @@ O OpenDPP consome as APIs do OpenVCP Manager e Incus:
 | Inventário de instâncias | `GET /api/v1/cluster/nodes`, `GET /api/v1/hosts` | Fonte de verdade de instâncias protegíveis |
 | Discos locais | `GET /api/v1/disks`, `GET /api/v1/disks/{device}` | Proteção de discos do sistema |
 | Redes e interfaces | `GET /api/v1/networks`, `/networks/interfaces` | Conectividade de backup |
-
-A integração é detalhada em [`docs/integracao-openvcp.md`](docs/integracao-openvcp.md) (a ser criado na fase v0.2).
 
 ## 3. Hierarquia de recursos
 

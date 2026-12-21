@@ -6,8 +6,6 @@ OpenDPP é a plataforma nativa de **Backup & Disaster Recovery** do ecossistema 
 
 Todo o código Java / Spring Boot do `openvcp-backup` legacy foi removido. Não permanece nenhum arquivo `.java`, `.kt`, `.pom` nem código gerado pelo Spring. A plataforma é exclusiva Rust + Go.
 
-> **Situação: desenvolvimento iniciado (v0.1.0 - Foundation).** O contrato v0 da API está congelado em [`api/openapi/v1.yaml`](api/openapi/v1.yaml) e o motor de backup em Rust está em `engine/`. Todos os endpoints de dados respondem `501 NOT_IMPLEMENTED` explícito até a implementação do v0.1.0; apenas health checks estão ativos.
-
 ## Posição no ecossistema
 
 | Produto | Responsabilidade |
@@ -29,6 +27,7 @@ OpenDPP é um **appliance independente**: OpenVCP continua funcionando sem OpenD
 | Kernel | OpenVCP Kernel - Linux LTS customizado (x86_64) |
 | Gerenciamento / API | Go |
 | Motor de backup | Rust |
+| Frontend | React + TypeScript (Vite) |
 | Banco de metadados | PostgreSQL (somente catálogo, nunca dados de backup) |
 | API | REST / OpenAPI 3.x |
 | Comunicação interna | gRPC / Protobuf |
@@ -48,14 +47,33 @@ OpenDPP é um **appliance independente**: OpenVCP continua funcionando sem OpenD
 opendpp/
 ├── api/openapi/v1.yaml          # Contrato v0 congelado (auth, policies, recovery points, repositories, instances, DR)
 ├── engine/                      # Motor de backup em Rust (chunker, dedup, compression, crypto, manifest, verification)
-├── .github/workflows/ci.yml     # CI: cargo fmt, clippy, test, build + validação OpenAPI
-├── ARCHITECTURE.md              # Arquitetura detalhada
-├── ROADMAP.md                   # Marcos v0.1.0 a v1.0.0
-├── README.md                    # Este arquivo
-├── LICENSE                      # Apache 2.0
+├── control-plane/               # Backend Go (API, banco, catálogo, agendador)
+│   ├── go.mod
+│   ├── database/store.go
+│   ├── catalog/models.go
+│   ├── catalog/repository.go
+│   ├── api/handlers.go
+│   └── manager/main.go
+├── frontend/openvcp-dpp-ui/     # Frontend React + TypeScript (Vite)
+│   ├── package.json
+│   ├── vite.config.ts
+│   ├── src/main.tsx
+│   ├── src/App.tsx
+│   ├── src/services/api.ts
+│   └── src/theme/index.css
+├── migrations/                  # Migrações SQL versionadas (PostgreSQL)
+│   ├── V001__initial_schema.sql
+│   ├── V002__jobs_and_runs.sql
+│   └── V003__restore_and_audit.sql
+├── .github/workflows/ci.yml     # CI: cargo fmt, clippy, test, build + go vet + frontend
+├── tests/                       # Testes unitários e de integração
+├── docs/                        # Documentação (ARCHITECTURE, API, SECURITY, ...)
 ├── os/                          # Alpine appliance (os-release, stage-ovc.sh)
+├── LICENSE                      # Apache 2.0
+├── README.md                    # Este arquivo
+├── ROADMAP.md                   # Marcos v0.1.0 a v1.0.0
 ├── Cargo.toml                   # Workspace Rust
-└── Cargo.lock
+└── Cargo.lock                   # Lockfile Rust
 ```
 
 ## Contrato da API (v0)
@@ -76,17 +94,17 @@ Endpoints v0 congelados:
 O desenvolvimento é incremental. Após cada etapa: implementar → compilar → testar → corrigir → validar → documentar.
 
 ```sh
-# Formato
+# Rust
 cargo fmt --all --check
-
-# Lint
 cargo clippy --locked --all-targets -- -D warnings
-
-# Testes
 cargo test --locked --all-targets
-
-# Build release (binário estático para Alpine x86_64 musl)
 cargo build --locked --release
+
+# Go
+cd control-plane && go vet ./... && go build ./...
+
+# Frontend
+cd frontend/openvcp-dpp-ui && npm install && npx tsc --noEmit && npm run build
 ```
 
 O binário de release fica em `target/release/opendpp-engine`.
