@@ -284,7 +284,7 @@ mod tests {
 
     #[test]
     fn cdc_small_change_affects_only_local_chunks() {
-        let mut data1: Vec<u8> = (0..50000).map(|i| (i % 251) as u8).collect();
+        let data1: Vec<u8> = (0..50000).map(|i| (i % 251) as u8).collect();
         let mut data2 = data1.clone();
         // Mudar um byte no meio - deve afetar apenas chunks próximos
         data2[25000] = 0xFF;
