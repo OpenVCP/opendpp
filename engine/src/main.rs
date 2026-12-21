@@ -98,12 +98,18 @@ fn process_cmd(args: &[String]) -> ExitCode {
     }
 
     let input_path = &args[2];
-    let output_dir = args.get(3).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("./output"));
+    let output_dir = args
+        .get(3)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("./output"));
 
     let data = match fs::read(input_path) {
         Ok(d) => d,
         Err(e) => {
-            eprintln!("opendpp-engine: não foi possível ler '{}': {}", input_path, e);
+            eprintln!(
+                "opendpp-engine: não foi possível ler '{}': {}",
+                input_path, e
+            );
             return ExitCode::from(1);
         }
     };
@@ -154,8 +160,10 @@ fn process_cmd(args: &[String]) -> ExitCode {
             }
 
             let stats = pipeline.dedup_stats();
-            println!("  stats: {} chunks únicos, {} referências",
-                stats.unique_chunks, stats.total_references);
+            println!(
+                "  stats: {} chunks únicos, {} referências",
+                stats.unique_chunks, stats.total_references
+            );
 
             ExitCode::SUCCESS
         }
@@ -233,7 +241,6 @@ fn check_zstd() -> Result<(), String> {
 }
 
 fn check_aes_gcm() -> Result<(), String> {
-    let _ = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32])
-        .map_err(|e| e.to_string())?;
+    let _ = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32]).map_err(|e| e.to_string())?;
     Ok(())
 }
