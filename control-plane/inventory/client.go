@@ -25,19 +25,19 @@ type Instance struct {
 
 // Expanded contém informações detalhadas da instância.
 type Expanded struct {
-	Architecture string `json:"architecture"`
-	CPU          int    `json:"cpu"`
-	Memory       int    `json:"memory"` // MB
-	Disk         int    `json:"disk"`   // MB
+	Architecture string            `json:"architecture"`
+	CPU          int               `json:"cpu"`
+	Memory       int               `json:"memory"` // MB
+	Disk         int               `json:"disk"`   // MB
 	Network      []NetworkInterface `json:"network"`
 }
 
 // NetworkInterface representa uma interface de rede.
 type NetworkInterface struct {
-	Name      string `json:"name"`
-	Type      string `json:"type"`   // physical, bridge, etc.
-	MAC       string `json:"mac"`
-	MTU       int    `json:"mtu"`
+	Name      string   `json:"name"`
+	Type      string   `json:"type"`   // physical, bridge, etc.
+	MAC       string   `json:"mac"`
+	MTU       int      `json:"mtu"`
 	Addresses []Address `json:"addresses"`
 }
 
@@ -70,17 +70,7 @@ type Client struct {
 // NewClient cria um novo cliente Incus.
 func NewClient(socketPath string) *Client {
 	return &Client{
-		baseURL: "unix://" + socketPath,
-		httpClient: &http.Client{
-			Timeout: 30 * time.Second,
-		},
-	}
-}
-
-// NewHTTPClient cria um cliente Incus via HTTP.
-func NewHTTPClient(baseURL string) *Client {
-	return &Client{
-		baseURL: baseURL,
+		baseURL:    socketPath,
 		httpClient: &http.Client{
 			Timeout: 30 * time.Second,
 		},
@@ -172,7 +162,7 @@ func (c *Client) GetInstance(ctx context.Context, instanceURL string) (*Instance
 
 // ListSnapshots lista os snapshots de uma instância.
 func (c *Client) ListSnapshots(ctx context.Context, instanceName, project string) ([]Snapshot, error) {
-	url := fmt.Sprintf("%s/1.0/instances/%s/snapshots?recursion=1", c.baseURL, instanceName)
+	url := c.baseURL + "/1.0/instances/" + instanceName + "/snapshots?recursion=1"
 	if project != "" && project != "default" {
 		url += "?project=" + project
 	}
@@ -253,8 +243,8 @@ func (c *Client) GetSnapshot(ctx context.Context, snapshotURL string) (*Snapshot
 // CreateSnapshot cria um snapshot de uma instância.
 func (c *Client) CreateSnapshot(ctx context.Context, instanceName, snapshotName, project string) (*Snapshot, error) {
 	payload := map[string]interface{}{
-		"name":   snapshotName,
-		"stateful": false,
+		"name":      snapshotName,
+		"stateful":  false,
 	}
 
 	data, err := json.Marshal(payload)
@@ -262,7 +252,7 @@ func (c *Client) CreateSnapshot(ctx context.Context, instanceName, snapshotName,
 		return nil, fmt.Errorf("failed to marshal payload: %w", err)
 	}
 
-	url := fmt.Sprintf("%s/1.0/instances/%s/snapshots", c.baseURL, instanceName)
+	url := c.baseURL + "/1.0/instances/" + instanceName + "/snapshots"
 	if project != "" && project != "default" {
 		url += "?project=" + project
 	}
@@ -304,7 +294,7 @@ func (c *Client) CreateSnapshot(ctx context.Context, instanceName, snapshotName,
 
 // DeleteSnapshot remove um snapshot.
 func (c *Client) DeleteSnapshot(ctx context.Context, instanceName, snapshotName, project string) error {
-	url := fmt.Sprintf("%s/1.0/instances/%s/snapshots/%s", c.baseURL, instanceName, snapshotName)
+	url := c.baseURL + "/1.0/instances/" + instanceName + "/snapshots/" + snapshotName
 	if project != "" && project != "default" {
 		url += "?project=" + project
 	}
