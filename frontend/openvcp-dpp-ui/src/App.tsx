@@ -1,7 +1,6 @@
 import { useState, useEffect } from 'react';
 import {
   get as apiGet,
-  post as apiPost,
   Repository,
   Policy,
   RecoveryPoint,
