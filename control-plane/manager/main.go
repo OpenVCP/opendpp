@@ -1,4 +1,4 @@
-// Command openccp-manager serves the staged v0 routes on loopback only.
+// Command opendpp-manager serves the staged v0 routes on loopback only.
 package main
 
 import (
@@ -8,11 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
 	api "github.com/OpenVCP/opendpp/control-plane/api"
+	"github.com/OpenVCP/opendpp/control-plane/catalog"
+	"github.com/OpenVCP/opendpp/control-plane/database"
 )
 
 func main() {
@@ -30,13 +31,27 @@ func run(ctx context.Context) error {
 		return errors.New("missing OPENDPP_DATABASE_URL")
 	}
 
+	store, err := database.New(dsn)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	queries := catalog.NewQueries(store.Pool)
+
 	handler := http.NewServeMux()
-	handler.Handle("/api/v1/", api.New(nil, nil))
+	handler.Handle("/api/v1/", api.New(nil, queries))
 	handler.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))
 	})
 	handler.HandleFunc("GET /health/ready", func(w http.ResponseWriter, r *http.Request) {
+		if err := store.Ready(r.Context()); err != nil {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("not ready\n"))
+			return
+		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ready\n"))
 	})
@@ -66,5 +81,3 @@ func run(ctx context.Context) error {
 		return server.Shutdown(shutdown)
 	}
 }
-
-var _ = strings.TrimSpace

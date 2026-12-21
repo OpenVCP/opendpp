@@ -1,13 +1,15 @@
 //! Compressão de chunks.
 //!
 //! Delegada ao Zstandard (zstd) via crate auditada. Nenhum algoritmo próprio.
+//! Suporta múltiplos níveis de compressão e estatísticas de taxa.
 
 use std::io::{Read, Write};
 use thiserror::Error;
 use zstd::stream::read::Decoder as ZstdDecoder;
 use zstd::stream::write::Encoder as ZstdEncoder;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Algoritmo de compressão suportado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum CompressionAlgorithm {
     #[default]
     Zstd,
@@ -15,6 +17,7 @@ pub enum CompressionAlgorithm {
     None,
 }
 
+/// Erros de compressão.
 #[derive(Debug, Error)]
 pub enum CompressionError {
     #[error("compression failed: {0}")]
@@ -71,11 +74,17 @@ impl Compressor {
         }
     }
 
+    /// Retorna a taxa de compressão (compressed / original). 1.0 = sem compressão.
     pub fn ratio(&self, original: usize, compressed: usize) -> f64 {
         if original == 0 {
             return 1.0;
         }
         compressed as f64 / original as f64
+    }
+
+    /// Retorna a economia percentual (0.0 = sem economia, 1.0 = 100% economia).
+    pub fn savings_ratio(&self, original: usize, compressed: usize) -> f64 {
+        1.0 - self.ratio(original, compressed)
     }
 }
 
@@ -105,5 +114,33 @@ mod tests {
         let data = b"test";
         assert_eq!(compressor.compress(data).unwrap(), data);
         assert_eq!(compressor.decompress(data).unwrap(), data);
+    }
+
+    #[test]
+    fn compression_ratio_and_savings() {
+        let compressor = Compressor::default();
+        let data: Vec<u8> = vec![0u8; 100000];
+        let compressed = compressor.compress(&data).unwrap();
+        let ratio = compressor.ratio(100000, compressed.len());
+        let savings = compressor.savings_ratio(100000, compressed.len());
+        assert!(ratio < 1.0, "ratio deve ser < 1.0 para dados repetitivos");
+        assert!(
+            savings > 0.5,
+            "savings deve ser > 0.5 para dados repetitivos"
+        );
+        assert!((ratio + savings - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn high_compression_level_better_ratio() {
+        let data: Vec<u8> = (0..50000).map(|i| (i % 256) as u8).collect();
+        let c1 = Compressor::new(CompressionAlgorithm::Zstd, 1);
+        let c9 = Compressor::new(CompressionAlgorithm::Zstd, 9);
+        let r1 = c1.compress(&data).unwrap().len();
+        let r9 = c9.compress(&data).unwrap().len();
+        assert!(
+            r9 <= r1,
+            "nível 9 deve comprimir igual ou melhor que nível 1"
+        );
     }
 }
