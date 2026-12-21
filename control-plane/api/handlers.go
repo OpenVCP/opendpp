@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/OpenVCP/opendpp/control-plane/catalog"
+	"github.com/OpenVCP/opendpp/control-plane/engine_runner"
 	"github.com/google/uuid"
 )
 
@@ -229,6 +230,35 @@ func New(auth Auth, cat Catalog) http.Handler {
 			return
 		}
 		reply(w, http.StatusAccepted, map[string]any{"message": "Backup started", "run_id": runID, "policy_id": id})
+	})
+
+	// ===== Backup via Engine Rust =====
+	protected("POST /api/v1/backup/run-engine", func(w http.ResponseWriter, r *http.Request, _ Scope) {
+		var req struct {
+			InputFile  string `json:"input_file"`
+			OutputDir  string `json:"output_dir"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+			badRequest(w, "invalid request body")
+			return
+		}
+		result, err := engine_runner.ProcessBackup(req.InputFile, req.OutputDir)
+		if err != nil {
+			unavailable(w)
+			return
+		}
+		if !result.Success {
+			reply(w, http.StatusInternalServerError, map[string]any{
+				"detail": result.Stderr,
+				"exit_code": result.ExitCode,
+			})
+			return
+		}
+		reply(w, http.StatusOK, map[string]any{
+			"message": "Backup processado pelo Engine Rust",
+			"stdout":  result.Stdout,
+			"exit_code": result.ExitCode,
+		})
 	})
 
 	// ===== Recovery points =====
