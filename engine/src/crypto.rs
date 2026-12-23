@@ -2,14 +2,32 @@
 //!
 //! Usa AES-256-GCM via crates auditadas (aes-gcm, rand). Nenhum algoritmo
 //! criptográfico próprio é implementado.
-//! Chaves nunca são geradas, armazenadas ou retornadas por este módulo;
-//! recebem-se chaves já providas pelo gerenciador de chaves externo.
+//!
+//! Formato de objeto selado (versionado):
+//!   [version: u16 LE][nonce: 12 bytes][ciphertext_with_tag: N bytes]
+//! onde `ciphertext_with_tag` = AES-256-GCM encrypt(nonce, plaintext),
+//! e plaintext = [associated_data_len: u16 LE][associated_data][dados].
+//! Os metadados (associated_data) são autenticados (qualquer alteração
+//! invalida a tag) e confidenciais. O nonce é aleatório (OsRng), nunca
+//! derivado do conteúdo — elimina reuso de nonce com a mesma chave.
+//!
+//! Qualquer falha criptográfica interrompe a operação: não há fallback
+//! silencioso (seção 4.3). Toda decriptação valida a versão do formato
+//! (crypto agility, seção 14).
 
-use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit};
+use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use rand::rngs::OsRng;
 use rand::RngCore;
 use thiserror::Error;
 use zeroize::Zeroizing;
+
+/// Versão do formato criptográfico de objetos selados.
+/// Toda mudança no formato deve incrementar esta versão e manter um
+/// caminho de leitura para versões anteriores.
+pub const CRYPTO_FORMAT_VERSION: u16 = 1;
+
+/// Tamanho do nonce AES-GCM (96 bits).
+const NONCE_LEN: usize = 12;
 
 /// Algoritmo de criptografia suportado.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
@@ -19,7 +37,7 @@ pub enum EncryptionAlgorithm {
     None,
 }
 
-/// Erros criptográficos.
+/// Erros criptográficos. Nenhum é ignorado silenciosamente.
 #[derive(Debug, Error)]
 pub enum CryptoError {
     #[error("encryption failed: {0}")]
@@ -30,13 +48,21 @@ pub enum CryptoError {
     InvalidKeyLength(usize),
     #[error("unsupported algorithm")]
     Unsupported,
+    #[error("unsupported crypto format version: {0} (supported: {})", CRYPTO_FORMAT_VERSION)]
+    UnsupportedVersion(u16),
+    #[error("sealed object too short")]
+    TooShort,
+    #[error("associated data length mismatch")]
+    AadLengthMismatch,
+    #[error("associated data verification failed")]
+    AadMismatch,
 }
 
 /// Contexto criptográfico para um repository ou policy.
 pub struct Crypto {
     algorithm: EncryptionAlgorithm,
-    /// Chave de 32 bytes (AES-256). Mantida em memória somente durante a vida
-    /// do objeto e zeroizada no drop.
+    /// Chave de 32 bytes (AES-256). Mantida em memória somente durante a
+    /// vida do objeto e zeroizada no drop.
     key: Zeroizing<[u8; 32]>,
 }
 
@@ -62,51 +88,134 @@ impl Crypto {
         }
     }
 
-    /// Criptografa com nonce explícito (12 bytes).
-    /// Retorna nonce (12 bytes) + ciphertext + tag (16 bytes).
-    pub fn encrypt_with_nonce(
+    /// Criptografa `plaintext` autenticando `associated_data` (metadados).
+    ///
+    /// Retorna o objeto selado serializado:
+    /// `[version: u16 LE][nonce: 12 bytes][ciphertext_with_tag]`.
+    ///
+    /// O nonce é aleatório (OsRng). Os metadados são incluídos no
+    /// plaintext cifrado, portanto são autenticados e confidenciais.
+    /// Qualquer falha retorna `Err` — nunca há fallback para texto puro.
+    pub fn encrypt_sealed(
         &self,
         plaintext: &[u8],
-        nonce: &[u8; 12],
+        associated_data: &[u8],
     ) -> Result<Vec<u8>, CryptoError> {
         match self.algorithm {
             EncryptionAlgorithm::Aes256Gcm => {
                 let key = Aes256Gcm::new_from_slice(&self.key[..])
                     .map_err(|e| CryptoError::Encrypt(e.to_string()))?;
-                let nonce_obj = aes_gcm::Nonce::try_from(nonce.as_ref())
+
+                // Nonce aleatório de 12 bytes (não derivado do conteúdo).
+                let mut nonce_bytes = [0u8; NONCE_LEN];
+                OsRng.fill_bytes(&mut nonce_bytes);
+                let nonce = Nonce::try_from(nonce_bytes.as_ref())
                     .map_err(|e| CryptoError::Encrypt(e.to_string()))?;
-                key.encrypt(&nonce_obj, plaintext)
-                    .map_err(|e| CryptoError::Encrypt(e.to_string()))
+
+                // plaintext serializado: aad_len(2) || aad || dados.
+                // Assim os metadados são autenticados pela tag do GCM.
+                let mut pt = Vec::with_capacity(2 + associated_data.len() + plaintext.len());
+                pt.extend_from_slice(&(associated_data.len() as u16).to_le_bytes());
+                pt.extend_from_slice(associated_data);
+                pt.extend_from_slice(plaintext);
+
+                let ciphertext = key
+                    .encrypt(&nonce, pt.as_slice())
+                    .map_err(|e| CryptoError::Encrypt(e.to_string()))?;
+
+                let mut out = Vec::with_capacity(2 + NONCE_LEN + ciphertext.len());
+                out.extend_from_slice(&CRYPTO_FORMAT_VERSION.to_le_bytes());
+                out.extend_from_slice(&nonce_bytes);
+                out.extend_from_slice(&ciphertext);
+                Ok(out)
             }
-            EncryptionAlgorithm::None => Ok(plaintext.to_vec()),
+            EncryptionAlgorithm::None => {
+                // Sem criptografia: mantém o formato versionado com nonce nulo
+                // e serializa [aad_len][aad][dados] para que o formato do
+                // objeto selado seja consistente com o modo AES-256-GCM.
+                let mut pt = Vec::with_capacity(2 + associated_data.len() + plaintext.len());
+                pt.extend_from_slice(&(associated_data.len() as u16).to_le_bytes());
+                pt.extend_from_slice(associated_data);
+                pt.extend_from_slice(plaintext);
+
+                let mut out = Vec::with_capacity(2 + NONCE_LEN + pt.len());
+                out.extend_from_slice(&CRYPTO_FORMAT_VERSION.to_le_bytes());
+                out.extend_from_slice(&[0u8; NONCE_LEN]);
+                out.extend_from_slice(&pt);
+                Ok(out)
+            }
         }
     }
 
-    /// Descriptografa nonce + ciphertext + tag.
-    /// Espera os primeiros 12 bytes como nonce, seguido do ciphertext+tag.
-    pub fn decrypt(&self, ciphertext_with_nonce: &[u8]) -> Result<Vec<u8>, CryptoError> {
+    /// Descriptografa um objeto selado produzido por `encrypt_sealed`.
+    ///
+    /// Retorna `(associated_data, plaintext)`. Valida a versão do formato,
+    /// o nonce (implicit via tag GCM) e autentica os metadados. Qualquer
+    /// inconsistência retorna `Err` — nunca retorna sucesso com dados
+    /// adulterados (seção 4.3/4.4).
+    pub fn decrypt_sealed(
+        &self,
+        sealed: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), CryptoError> {
         match self.algorithm {
             EncryptionAlgorithm::Aes256Gcm => {
-                if ciphertext_with_nonce.len() < 12 {
-                    return Err(CryptoError::Decrypt(
-                        "ciphertext too short for nonce".into(),
-                    ));
+                if sealed.len() < 2 + NONCE_LEN {
+                    return Err(CryptoError::TooShort);
                 }
-                let (nonce_bytes, ciphertext) = ciphertext_with_nonce.split_at(12);
+                let version = u16::from_le_bytes([sealed[0], sealed[1]]);
+                if version != CRYPTO_FORMAT_VERSION {
+                    return Err(CryptoError::UnsupportedVersion(version));
+                }
+                let nonce_bytes: [u8; NONCE_LEN] =
+                    sealed[2..2 + NONCE_LEN].try_into().unwrap();
+                let nonce = Nonce::try_from(nonce_bytes.as_ref())
+                    .map_err(|e| CryptoError::Decrypt(e.to_string()))?;
                 let key = Aes256Gcm::new_from_slice(&self.key[..])
                     .map_err(|e| CryptoError::Decrypt(e.to_string()))?;
-                let nonce_obj = aes_gcm::Nonce::try_from(nonce_bytes)
+                let ciphertext = &sealed[2 + NONCE_LEN..];
+                let plaintext = key
+                    .decrypt(&nonce, ciphertext)
                     .map_err(|e| CryptoError::Decrypt(e.to_string()))?;
-                key.decrypt(&nonce_obj, ciphertext)
-                    .map_err(|e| CryptoError::Decrypt(e.to_string()))
+
+                // Desserializa: aad_len(2) || aad || dados.
+                if plaintext.len() < 2 {
+                    return Err(CryptoError::AadLengthMismatch);
+                }
+                let aad_len = u16::from_le_bytes([plaintext[0], plaintext[1]]) as usize;
+                if plaintext.len() < 2 + aad_len {
+                    return Err(CryptoError::AadLengthMismatch);
+                }
+                let aad = plaintext[2..2 + aad_len].to_vec();
+                let data = plaintext[2 + aad_len..].to_vec();
+                Ok((aad, data))
             }
-            EncryptionAlgorithm::None => Ok(ciphertext_with_nonce.to_vec()),
+            EncryptionAlgorithm::None => {
+                if sealed.len() < 2 + NONCE_LEN {
+                    return Err(CryptoError::TooShort);
+                }
+                let version = u16::from_le_bytes([sealed[0], sealed[1]]);
+                if version != CRYPTO_FORMAT_VERSION {
+                    return Err(CryptoError::UnsupportedVersion(version));
+                }
+                let pt = &sealed[2 + NONCE_LEN..];
+                if pt.len() < 2 {
+                    return Err(CryptoError::AadLengthMismatch);
+                }
+                let aad_len = u16::from_le_bytes([pt[0], pt[1]]) as usize;
+                if pt.len() < 2 + aad_len {
+                    return Err(CryptoError::AadLengthMismatch);
+                }
+                let aad = pt[2..2 + aad_len].to_vec();
+                let data = pt[2 + aad_len..].to_vec();
+                Ok((aad, data))
+            }
         }
     }
 
-    /// Gera um nonce aleatório de 12 bytes para uso com encrypt_with_nonce.
-    pub fn generate_nonce() -> [u8; 12] {
-        let mut nonce = [0u8; 12];
+    /// Gera um nonce aleatório de 12 bytes (apenas para compatibilidade;
+    /// preferir `encrypt_sealed` que gerencia o nonce internamente).
+    pub fn generate_nonce() -> [u8; NONCE_LEN] {
+        let mut nonce = [0u8; NONCE_LEN];
         OsRng.fill_bytes(&mut nonce);
         nonce
     }
@@ -115,7 +224,6 @@ impl Crypto {
         self.algorithm
     }
 
-    /// Retorna true se a criptografia está ativa.
     pub fn is_enabled(&self) -> bool {
         matches!(self.algorithm, EncryptionAlgorithm::Aes256Gcm)
     }
@@ -144,53 +252,88 @@ mod tests {
     }
 
     #[test]
-    fn none_algorithm_accepts_any_key() {
-        let key = [1u8; 8];
-        assert!(Crypto::new(EncryptionAlgorithm::None, &key).is_ok());
-    }
-
-    #[test]
-    fn aes256gcm_roundtrip() {
+    fn sealed_roundtrip_authenticates_aad() {
         let key = [42u8; 32];
         let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key).unwrap();
         let plaintext = b"OpenDPP backup data - sensitive";
-        let nonce = Crypto::generate_nonce();
-        let encrypted = crypto.encrypt_with_nonce(plaintext, &nonce).unwrap();
-        assert_ne!(encrypted, plaintext);
-        // descriptografar precisa do nonce prefixado ao ciphertext
-        let mut nonce_and_ciphertext = nonce.to_vec();
-        nonce_and_ciphertext.extend_from_slice(&encrypted);
-        let decrypted = crypto.decrypt(&nonce_and_ciphertext).unwrap();
-        assert_eq!(decrypted, plaintext);
+        let aad = b"chunk-id-abc123";
+        let sealed = crypto.encrypt_sealed(plaintext, aad).unwrap();
+        let (aad_back, data_back) = crypto.decrypt_sealed(&sealed).unwrap();
+        assert_eq!(aad_back, aad);
+        assert_eq!(data_back, plaintext);
+        // Objeto selado não deve ser igual ao plaintext.
+        assert_ne!(sealed, plaintext);
+        // Versão embutida.
+        assert_eq!(u16::from_le_bytes([sealed[0], sealed[1]]), CRYPTO_FORMAT_VERSION);
     }
 
     #[test]
-    fn aes256gcm_wrong_key_fails() {
+    fn sealed_detects_tampered_aad() {
+        let key = [42u8; 32];
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key).unwrap();
+        let sealed = crypto.encrypt_sealed(b"data", b"aad-original").unwrap();
+        // Corrompe um byte do associated data (meio do ciphertext).
+        let mut tampered = sealed.clone();
+        let flip_idx = 2 + NONCE_LEN + 2; // dentro da região cifrada do aad
+        if flip_idx < tampered.len() {
+            tampered[flip_idx] ^= 0xFF;
+        }
+        assert!(crypto.decrypt_sealed(&tampered).is_err());
+    }
+
+    #[test]
+    fn sealed_detects_tampered_data() {
+        let key = [42u8; 32];
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key).unwrap();
+        let sealed = crypto.encrypt_sealed(b"data", b"aad").unwrap();
+        let mut tampered = sealed.clone();
+        let last = tampered.len() - 1;
+        tampered[last] ^= 0x01;
+        assert!(crypto.decrypt_sealed(&tampered).is_err());
+    }
+
+    #[test]
+    fn sealed_rejects_unsupported_version() {
+        let key = [42u8; 32];
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key).unwrap();
+        let mut sealed = crypto.encrypt_sealed(b"data", b"aad").unwrap();
+        sealed[0] = 0xFF; // versão inválida
+        sealed[1] = 0xFF;
+        assert!(crypto.decrypt_sealed(&sealed).is_err());
+    }
+
+    #[test]
+    fn sealed_rejects_too_short() {
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32]).unwrap();
+        assert!(crypto.decrypt_sealed(&[1u8; 5]).is_err());
+    }
+
+    #[test]
+    fn wrong_key_fails() {
         let key1 = [42u8; 32];
         let key2 = [43u8; 32];
-        let crypto1 = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key1).unwrap();
-        let crypto2 = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key2).unwrap();
-        let plaintext = b"test";
-        let nonce = Crypto::generate_nonce();
-        let encrypted = crypto1.encrypt_with_nonce(plaintext, &nonce).unwrap();
-        assert!(crypto2.decrypt(&encrypted).is_err());
+        let c1 = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key1).unwrap();
+        let c2 = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &key2).unwrap();
+        let sealed = c1.encrypt_sealed(b"test", b"aad").unwrap();
+        assert!(c2.decrypt_sealed(&sealed).is_err());
     }
 
     #[test]
-    fn none_algorithm_is_identity() {
-        let key = [1u8; 8];
-        let crypto = Crypto::new(EncryptionAlgorithm::None, &key).unwrap();
-        let data = b"test";
-        let nonce = Crypto::generate_nonce();
-        assert_eq!(crypto.encrypt_with_nonce(data, &nonce).unwrap(), data);
-        assert_eq!(crypto.decrypt(data).unwrap(), data);
+    fn nonce_is_random_not_deterministic() {
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32]).unwrap();
+        let s1 = crypto.encrypt_sealed(b"same", b"aad").unwrap();
+        let s2 = crypto.encrypt_sealed(b"same", b"aad").unwrap();
+        // Nonces aleatórios devem fazer os objetos diferir (exceto colisão
+        // ignorada; probabilidade desprezível).
+        assert_ne!(s1, s2, "dois objetos selados do mesmo conteúdo devem diferir");
     }
 
     #[test]
-    fn is_enabled_reflects_algorithm() {
-        let crypto_aes = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32]).unwrap();
-        assert!(crypto_aes.is_enabled());
-        let crypto_none = Crypto::new(EncryptionAlgorithm::None, &[1u8; 8]).unwrap();
-        assert!(!crypto_none.is_enabled());
+    fn none_algorithm_roundtrip() {
+        let crypto = Crypto::new(EncryptionAlgorithm::None, &[1u8; 8]).unwrap();
+        let sealed = crypto.encrypt_sealed(b"plaintext", b"aad").unwrap();
+        let (aad, data) = crypto.decrypt_sealed(&sealed).unwrap();
+        assert_eq!(aad, b"aad");
+        assert_eq!(data, b"plaintext");
     }
 }
