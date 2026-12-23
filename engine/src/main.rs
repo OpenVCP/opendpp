@@ -44,6 +44,7 @@ fn main() -> ExitCode {
         "store-test" => store_test(),
         "backup" => backup_cmd(&args),
         "restore" => restore_cmd(&args),
+        "gc" => gc_cmd(&args),
         "selftest" => selftest_cmd(&args),
         _ => {
             eprintln!("opendpp-engine: comando desconhecido '{}'", args[1]);
@@ -63,6 +64,7 @@ fn print_usage() {
     eprintln!("  backup      - Backup completo com manifesto durável");
     eprintln!("  verify      - Verificar integridade de um recovery point");
     eprintln!("  restore     - Restaurar um recovery point para um arquivo");
+    eprintln!("  gc          - Executar garbage collection no repository");
     eprintln!("  store-test  - Testar storage local de chunks");
     eprintln!("  selftest    - Executar critério de aceitação (seção 35)");
 }
@@ -419,6 +421,40 @@ fn restore_cmd(args: &[String]) -> ExitCode {
 
     println!("Restauração concluída: {} bytes gravados em {:?}", out.len(), output_path);
     ExitCode::SUCCESS
+}
+
+// ---------------------------------------------------------------------------
+// gc: garbage collection no repository (Fase 1).
+// ---------------------------------------------------------------------------
+fn gc_cmd(args: &[String]) -> ExitCode {
+    if args.len() < 3 {
+        eprintln!("usage: opendpp-engine gc <repo-dir>");
+        return ExitCode::from(2);
+    }
+
+    let repo_dir = PathBuf::from(&args[2]);
+
+    let mut repo = match Repository::open(&repo_dir) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("opendpp-engine: falha ao abrir repository: {}", e);
+            return ExitCode::from(1);
+        }
+    };
+
+    match repo.garbage_collect() {
+        Ok(removed) => {
+            println!(
+                "Garbage collection concluído: {} chunks removidos",
+                removed
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("opendpp-engine: falha no garbage collection: {}", e);
+            ExitCode::from(1)
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

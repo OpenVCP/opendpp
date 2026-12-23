@@ -4,15 +4,19 @@
 //! SQLite com transações ACID, garantindo que o índice sobreviva a
 //! reinicializações do engine e permaneça consistente com o storage.
 //!
-//! Tabela:
+//! Tabelas:
 //!   chunks(chunk_id TEXT PRIMARY KEY, repository TEXT, object_path TEXT,
 //!          reference_count INTEGER, size INTEGER, compressed_size INTEGER,
 //!          created_at INTEGER, last_accessed INTEGER)
+//!   journal(id INTEGER PRIMARY KEY AUTOINCREMENT, operation TEXT NOT NULL,
+//!           chunk_id TEXT NOT NULL, repository TEXT NOT NULL,
+//!           created_at INTEGER NOT NULL)
 
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use rusqlite::OptionalExtension;
 use thiserror::Error;
+
 /// Erros do índice de deduplicação.
 #[derive(Debug, Error)]
 pub enum DedupError {
@@ -22,6 +26,26 @@ pub enum DedupError {
     ChunkNotFound(String),
     #[error("serialization error: {0}")]
     Serialization(String),
+}
+
+/// Tipo de operação registrada no journal (para crash recovery).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub enum JournalOperation {
+    StoreChunk,
+    DeleteChunk,
+    SaveManifest,
+    IncrementRef,
+    DecrementRef,
+}
+
+/// Entrada do journal de operações.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JournalEntry {
+    pub id: Option<i64>,
+    pub operation: JournalOperation,
+    pub chunk_id: String,
+    pub repository: String,
+    pub created_at: u64,
 }
 
 /// Entrada do índice de deduplicação.
@@ -67,6 +91,18 @@ impl DedupIndex {
                 compressed_size INTEGER NOT NULL,
                 created_at INTEGER NOT NULL,
                 last_accessed INTEGER NOT NULL
+            )",
+            [],
+        )
+        .map_err(|e| DedupError::Database(e.to_string()))?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS journal (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                operation TEXT NOT NULL,
+                chunk_id TEXT NOT NULL,
+                repository TEXT NOT NULL,
+                created_at INTEGER NOT NULL
             )",
             [],
         )
@@ -297,6 +333,84 @@ impl DedupIndex {
             Err((_conn, e)) => Err(DedupError::Database(e.to_string())),
         }
     }
+
+    /// Escreve uma entrada no journal de operações (crash recovery).
+    pub fn write_journal_entry(
+        &mut self,
+        operation: JournalOperation,
+        chunk_id: &str,
+        repository: &str,
+    ) -> Result<(), DedupError> {
+        let tx = self.conn.transaction().map_err(|e| DedupError::Database(e.to_string()))?;
+
+        let op_str = match operation {
+            JournalOperation::StoreChunk => "store_chunk",
+            JournalOperation::DeleteChunk => "delete_chunk",
+            JournalOperation::SaveManifest => "save_manifest",
+            JournalOperation::IncrementRef => "increment_ref",
+            JournalOperation::DecrementRef => "decrement_ref",
+        };
+
+        tx.execute(
+            "INSERT INTO journal (operation, chunk_id, repository, created_at)
+             VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![op_str, chunk_id, repository, now_ms() as i64],
+        )
+        .map_err(|e| DedupError::Database(e.to_string()))?;
+
+        tx.commit().map_err(|e| DedupError::Database(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Retorna todas as entradas do journal ordenadas por id.
+    pub fn journal_entries(&self) -> Result<Vec<JournalEntry>, DedupError> {
+        let mut stmt = self
+            .conn
+            .prepare(
+                "SELECT id, operation, chunk_id, repository, created_at
+                 FROM journal ORDER BY id",
+            )
+            .map_err(|e| DedupError::Database(e.to_string()))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let op_str: String = row.get(1)?;
+                let operation = match op_str.as_str() {
+                    "store_chunk" => JournalOperation::StoreChunk,
+                    "delete_chunk" => JournalOperation::DeleteChunk,
+                    "save_manifest" => JournalOperation::SaveManifest,
+                    "increment_ref" => JournalOperation::IncrementRef,
+                    "decrement_ref" => JournalOperation::DecrementRef,
+                    _ => return Err(rusqlite::Error::InvalidColumnType(1, "operation".to_string(), rusqlite::types::Type::Text)),
+                };
+                Ok(JournalEntry {
+                    id: row.get(0)?,
+                    operation,
+                    chunk_id: row.get(2)?,
+                    repository: row.get(3)?,
+                    created_at: row.get::<_, i64>(4)? as u64,
+                })
+            })
+            .map_err(|e| DedupError::Database(e.to_string()))?;
+
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| DedupError::Database(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
+    /// Limpa entradas antigas do journal (manutenção).
+    pub fn clear_journal(&mut self) -> Result<usize, DedupError> {
+        let tx = self.conn.transaction().map_err(|e| DedupError::Database(e.to_string()))?;
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM journal", [], |row| row.get(0))
+            .map_err(|e| DedupError::Database(e.to_string()))?;
+        tx.execute("DELETE FROM journal", [])
+            .map_err(|e| DedupError::Database(e.to_string()))?;
+        tx.commit().map_err(|e| DedupError::Database(e.to_string()))?;
+        Ok(count as usize)
+    }
 }
 
 /// Estatísticas de deduplicação.
@@ -430,6 +544,58 @@ mod tests {
         // Reabre o mesmo banco.
         let index2 = DedupIndex::new(&path).unwrap();
         assert!(index2.get("persist-me").unwrap().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn journal_write_and_read() {
+        let (mut index, _path) = temp_db();
+        index
+            .write_journal_entry(
+                JournalOperation::StoreChunk,
+                "chunk-abc",
+                "repo-local",
+            )
+            .unwrap();
+        index
+            .write_journal_entry(
+                JournalOperation::IncrementRef,
+                "chunk-abc",
+                "repo-local",
+            )
+            .unwrap();
+
+        let entries = index.journal_entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].operation, JournalOperation::StoreChunk);
+        assert_eq!(entries[0].chunk_id, "chunk-abc");
+        assert_eq!(entries[1].operation, JournalOperation::IncrementRef);
+    }
+
+    #[test]
+    fn journal_persists_across_reopen() {
+        let n = DEDUP_TEST_COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = env::temp_dir().join(format!(
+            "opendpp-dedup-journal-{}-{}",
+            std::process::id(),
+            n
+        ));
+        let path = dir.join("dedup.db");
+        {
+            let mut index = DedupIndex::new(&path).unwrap();
+            index
+                .write_journal_entry(
+                    JournalOperation::StoreChunk,
+                    "chunk-journal",
+                    "repo-local",
+                )
+                .unwrap();
+            index.close().unwrap();
+        }
+        let index2 = DedupIndex::new(&path).unwrap();
+        let entries = index2.journal_entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].chunk_id, "chunk-journal");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
