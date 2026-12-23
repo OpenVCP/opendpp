@@ -45,6 +45,7 @@ fn main() -> ExitCode {
         "backup" => backup_cmd(&args),
         "restore" => restore_cmd(&args),
         "gc" => gc_cmd(&args),
+        "repository" => repository_cmd(&args),
         "selftest" => selftest_cmd(&args),
         _ => {
             eprintln!("opendpp-engine: comando desconhecido '{}'", args[1]);
@@ -65,6 +66,7 @@ fn print_usage() {
     eprintln!("  verify      - Verificar integridade de um recovery point");
     eprintln!("  restore     - Restaurar um recovery point para um arquivo");
     eprintln!("  gc          - Executar garbage collection no repository");
+    eprintln!("  repository  - Listar/criar repositories");
     eprintln!("  store-test  - Testar storage local de chunks");
     eprintln!("  selftest    - Executar critério de aceitação (seção 35)");
 }
@@ -194,6 +196,7 @@ fn process_cmd(args: &[String]) -> ExitCode {
         }
 
         if let Err(e) = repo.store_processed_chunk(
+            "default",
             &pc.chunk_id,
             &pc.stored_data,
             pc.length,
@@ -453,6 +456,93 @@ fn gc_cmd(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("opendpp-engine: falha no garbage collection: {}", e);
             ExitCode::from(1)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// repository: listar/criar repositories nomeados (Fase 1 → Fase 2 boundary).
+// ---------------------------------------------------------------------------
+fn repository_cmd(args: &[String]) -> ExitCode {
+    if args.len() < 3 {
+        eprintln!("usage: opendpp-engine repository <list|create> <repo-dir> [name] [type] [path]");
+        return ExitCode::from(2);
+    }
+
+    let subcommand = &args[2];
+    let repo_dir = PathBuf::from(&args.get(3).unwrap_or(&".".to_string()));
+
+    match subcommand.as_str() {
+        "list" => {
+            let repo = match Repository::open(&repo_dir) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("opendpp-engine: falha ao abrir repository: {}", e);
+                    return ExitCode::from(1);
+                }
+            };
+
+            match repo.list_repositories() {
+                Ok(repos) => {
+                    if repos.is_empty() {
+                        println!("Nenhum repository encontrado em {:?}", repo_dir);
+                    } else {
+                        println!("Repositories em {:?}:", repo_dir);
+                        for r in &repos {
+                            println!(
+                                "  id={} name={} type={} path={} encryption={} compression={} immutable={} status={}",
+                                r.id, r.name, r.repo_type, r.path, r.encryption, r.compression, r.immutable, r.status
+                            );
+                        }
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("opendpp-engine: falha ao listar repositories: {}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "create" => {
+            let name = args.get(4).cloned().unwrap_or_else(|| "default".to_string());
+            let repo_type = args.get(5).cloned().unwrap_or_else(|| "LOCAL".to_string());
+            let path = args.get(6).cloned().unwrap_or_else(|| repo_dir.to_string_lossy().to_string());
+
+            let mut repo = match Repository::open(&repo_dir) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("opendpp-engine: falha ao abrir repository: {}", e);
+                    return ExitCode::from(1);
+                }
+            };
+
+            match repo.create_repository(
+                &name,
+                &repo_type,
+                &path,
+                false, // encryption
+                false, // compression
+                false, // immutable
+            ) {
+                Ok(info) => {
+                    println!(
+                        "Repository criado: id={} name={} type={} path={}",
+                        info.id, info.name, info.repo_type, info.path
+                    );
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("opendpp-engine: falha ao criar repository: {}", e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        _ => {
+            eprintln!(
+                "opendpp-engine: subcomando desconhecido '{}' (use list ou create)",
+                subcommand
+            );
+            ExitCode::from(2)
         }
     }
 }

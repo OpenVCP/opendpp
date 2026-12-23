@@ -68,8 +68,10 @@ impl Repository {
     /// Persiste um chunk processado (dados selados) no storage e registra
     /// no índice de dedup. Retorna erro se qualquer etapa falhar; nenhum
     /// erro de armazenamento é ignorado (seção 4.1).
+    /// `repository` é o nome do repository de destino (não hardcoded).
     pub fn store_processed_chunk(
         &mut self,
+        repository: &str,
         chunk_id: &str,
         stored_data: &[u8],
         original_size: usize,
@@ -83,7 +85,7 @@ impl Repository {
         // Registrar no índice de dedup (transação SQLite).
         let entry = DedupEntry {
             chunk_id: chunk_id.to_string(),
-            repository: "default".into(),
+            repository: repository.to_string(),
             object_path: format!("chunks/{}", &chunk_id[..2]),
             reference_count: 1,
             size: original_size,
@@ -97,7 +99,7 @@ impl Repository {
 
         // Journal: registrar operação para crash recovery.
         self.dedup
-            .write_journal_entry(JournalOperation::StoreChunk, chunk_id, "default")
+            .write_journal_entry(JournalOperation::StoreChunk, chunk_id, repository)
             .map_err(|e| RepositoryError::Dedup(e.to_string()))?;
 
         Ok(())
@@ -327,6 +329,89 @@ impl Repository {
     fn manifest_path(&self, id: &str) -> PathBuf {
         self.root.join(format!("{}.json", id))
     }
+
+    /// Cria um novo repository nomeado no diretório raiz.
+    /// Retorna informações do repository criado.
+    pub fn create_repository(
+        &mut self,
+        name: &str,
+        repo_type: &str,
+        path: &str,
+        encryption: bool,
+        compression: bool,
+        immutable: bool,
+    ) -> RepositoryResult<RepositoryInfo> {
+        let repo_dir = self.root.join(name);
+        fs::create_dir_all(&repo_dir)
+            .map_err(|e| RepositoryError::Storage(format!("create repo dir {name}: {e}")))?;
+
+        let info = RepositoryInfo {
+            id: uuid::Uuid::new_v4().to_string(),
+            name: name.to_string(),
+            description: String::new(),
+            repo_type: repo_type.to_string(),
+            endpoint: None,
+            path: path.to_string(),
+            capacity: None,
+            free_space: None,
+            encryption,
+            compression,
+            immutable,
+            status: "online".to_string(),
+            created_at: now_ms(),
+            updated_at: now_ms(),
+        };
+
+        // Salvar metadata do repository como arquivo JSON.
+        let info_path = repo_dir.join("repository.json");
+        let serialized = serde_json::to_vec_pretty(&info)
+            .map_err(|e| RepositoryError::Manifest(e.to_string()))?;
+        fs::write(&info_path, serialized)
+            .map_err(|e| RepositoryError::Manifest(e.to_string()))?;
+
+        Ok(info)
+    }
+
+    /// Lista todos os repositories nomeados no diretório raiz.
+    pub fn list_repositories(&self) -> RepositoryResult<Vec<RepositoryInfo>> {
+        let mut out = Vec::new();
+        for entry in fs::read_dir(&self.root)
+            .map_err(|e| RepositoryError::Storage(e.to_string()))?
+        {
+            let entry = entry.map_err(|e| RepositoryError::Storage(e.to_string()))?;
+            let path = entry.path();
+            if path.is_dir() {
+                let info_path = path.join("repository.json");
+                if info_path.exists() {
+                    let data = fs::read(&info_path)
+                        .map_err(|e| RepositoryError::Storage(e.to_string()))?;
+                    let info: RepositoryInfo = serde_json::from_slice(&data)
+                        .map_err(|e| RepositoryError::Manifest(e.to_string()))?;
+                    out.push(info);
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Informações de um repository nomeado.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RepositoryInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub repo_type: String,
+    pub endpoint: Option<String>,
+    pub path: String,
+    pub capacity: Option<u64>,
+    pub free_space: Option<u64>,
+    pub encryption: bool,
+    pub compression: bool,
+    pub immutable: bool,
+    pub status: String,
+    pub created_at: u64,
+    pub updated_at: u64,
 }
 
 /// Resultado do Garbage Collection.
@@ -411,7 +496,7 @@ mod tests {
         .unwrap();
         let sealed = crypto.encrypt_sealed(&compressed, chunk_id.as_bytes()).unwrap();
 
-        repo.store_processed_chunk(&chunk_id, &sealed, data.len(), compressed.len())
+        repo.store_processed_chunk("default", &chunk_id, &sealed, data.len(), compressed.len())
             .unwrap();
 
         let plaintext = repo.read_and_verify_chunk(&chunk_id, &crypto).unwrap();
@@ -452,7 +537,7 @@ mod tests {
         .unwrap();
         let sealed = crypto.encrypt_sealed(&compressed, chunk_id.as_bytes()).unwrap();
 
-        repo.store_processed_chunk(&chunk_id, &sealed, data.len(), compressed.len())
+        repo.store_processed_chunk("default", &chunk_id, &sealed, data.len(), compressed.len())
             .unwrap();
         assert!(repo.storage.chunk_exists(&chunk_id));
 
@@ -485,7 +570,7 @@ mod tests {
         .unwrap();
         let sealed = crypto.encrypt_sealed(&compressed, chunk_id.as_bytes()).unwrap();
 
-        repo.store_processed_chunk(&chunk_id, &sealed, data.len(), compressed.len())
+        repo.store_processed_chunk("default", &chunk_id, &sealed, data.len(), compressed.len())
             .unwrap();
         assert!(repo.storage.chunk_exists(&chunk_id));
 
@@ -515,7 +600,7 @@ mod tests {
         .unwrap();
         let sealed = crypto.encrypt_sealed(&compressed, chunk_id.as_bytes()).unwrap();
 
-        repo.store_processed_chunk(&chunk_id, &sealed, data.len(), compressed.len())
+        repo.store_processed_chunk("default", &chunk_id, &sealed, data.len(), compressed.len())
             .unwrap();
 
         // Simular perda do índice: fechar e reabrir um banco vazio no mesmo
@@ -556,7 +641,7 @@ mod tests {
         .unwrap();
         let sealed = crypto.encrypt_sealed(&compressed, chunk_id.as_bytes()).unwrap();
 
-        repo.store_processed_chunk(&chunk_id, &sealed, data.len(), compressed.len())
+        repo.store_processed_chunk("default", &chunk_id, &sealed, data.len(), compressed.len())
             .unwrap();
 
         let entries = repo.dedup.journal_entries().unwrap();
