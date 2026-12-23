@@ -1,179 +1,266 @@
-/* Mineral Iris — paleta de cores do OpenVCP */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* OpenVCP Mineral Iris — padrão de branding oficial (OpenVCP/openvcp) */
+/* Fonte dos 13 valores oficiais: frontend/openvcp-ui/src/theme/index.css */
+
 :root {
-  --mineral-iris-dark: #0f172a;
-  --mineral-iris-blue: #2563eb;
-  --mineral-iris-blue-hover: #1d4ed8;
-  --mineral-iris-surface: #1e293b;
-  --mineral-iris-border: #334155;
-  --mineral-iris-text: #f8fafc;
-  --mineral-iris-text-muted: #94a3b8;
-  --mineral-iris-success: #10b981;
-  --mineral-iris-warning: #f59e0b;
-  --mineral-iris-danger: #ef4444;
-  --mineral-iris-bg: #0f172a;
+  color-scheme: dark;
+  --ovcp-primary: #C3A6F1;
+  --ovcp-primary-hover: #D7C1F7;
+  --ovcp-primary-active: #9676C5;
+  --ovcp-secondary: #79629B;
+  --ovcp-bg: #17151D;
+  --ovcp-card: #24212C;
+  --ovcp-hover: #362D44;
+  --ovcp-border: #393342;
+  --ovcp-text: #F4EFFA;
+  --ovcp-text-secondary: #B9AFCA;
+  --ovcp-success: #75C9A0;
+  --ovcp-warning: #E8BD75;
+  --ovcp-error: #F18487;
+  --ovcp-accent: var(--ovcp-primary);
+  --ovcp-text-tertiary: var(--ovcp-text-secondary);
+  --ovcp-bg-deep-1: var(--ovcp-bg);
+  --ovcp-bg-deep-2: var(--ovcp-bg);
+  --ovcp-header-bg: var(--ovcp-card);
+  --ovcp-sidebar-bg: var(--ovcp-bg);
+  --ovcp-sidebar-text: var(--ovcp-text);
+  --ovcp-sidebar-muted: var(--ovcp-text-secondary);
+  --ovcp-sidebar-active: var(--ovcp-hover);
+  --ovcp-success-bg: color-mix(in srgb, var(--ovcp-success) 13%, var(--ovcp-card));
+  --ovcp-success-border: var(--ovcp-success);
+  --ovcp-error-bg: color-mix(in srgb, var(--ovcp-error) 13%, var(--ovcp-card));
+  --ovcp-error-border: var(--ovcp-error);
+  --ovcp-warning-bg: color-mix(in srgb, var(--ovcp-warning) 13%, var(--ovcp-card));
+  --ovcp-warning-border: var(--ovcp-warning);
+  --ovcp-info-bg: color-mix(in srgb, var(--ovcp-primary) 13%, var(--ovcp-card));
+  --ovcp-info-border: var(--ovcp-primary);
+  --ovcp-info: var(--ovcp-primary);
+  --ovcp-focus-glow: color-mix(in srgb, var(--ovcp-primary) 30%, transparent);
+
+  /* Radii (default 3px) */
+  --ovcp-radius-sm: 3px;
+  --ovcp-radius-md: 3px;
+  --ovcp-radius-lg: 6px;
+
+  --ovcp-card-grid-gap: 12px;
 }
 
 * {
   box-sizing: border-box;
-  margin: 0;
-  padding: 0;
 }
 
-html, body, #root {
-  height: 100%;
-  background-color: var(--mineral-iris-bg);
-  color: var(--mineral-iris-text);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+body {
+  margin: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 14px;
+  line-height: 1.43;
+  color: var(--ovcp-text);
+  background-color: var(--ovcp-bg);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code, pre, kbd, samp {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-size: 13px;
+  line-height: 1.38;
 }
 
 a {
-  color: var(--mineral-iris-blue);
+  color: var(--ovcp-primary);
   text-decoration: none;
 }
 
+a:hover {
+  color: var(--ovcp-primary-hover);
+}
+
 button {
-  cursor: pointer;
   font-family: inherit;
+  font-size: inherit;
 }
 
-.btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 0.2s;
+input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
 }
 
-.btn-primary {
-  background-color: var(--mineral-iris-blue);
-  color: white;
+.ovcp-scrollbar::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 
-.btn-primary:hover {
-  background-color: var(--mineral-iris-blue-hover);
-}
-
-.btn-danger {
-  border-color: var(--mineral-iris-danger);
-  color: var(--mineral-iris-danger);
+.ovcp-scrollbar::-webkit-scrollbar-track {
   background: transparent;
 }
 
-.btn-danger:hover {
-  background-color: rgba(239, 68, 68, 0.1);
+.ovcp-scrollbar::-webkit-scrollbar-thumb {
+  background: var(--ovcp-secondary);
+  border-radius: 4px;
 }
 
-.btn-secondary {
-  border-color: var(--mineral-iris-border);
-  color: var(--mineral-iris-text-muted);
-  background: transparent;
+.ovcp-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: var(--ovcp-primary);
 }
 
-.btn-secondary:hover {
-  border-color: var(--mineral-iris-text-muted);
-  color: var(--mineral-iris-text);
+.dark {
+  color-scheme: dark;
 }
 
-.btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
+.dark body {
+  background-color: var(--ovcp-dark-bg);
+  color: var(--ovcp-dark-text);
 }
 
-.input {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--mineral-iris-border);
-  border-radius: 6px;
-  background-color: var(--mineral-iris-surface);
-  color: var(--mineral-iris-text);
-  font-size: 14px;
+:focus-visible {
+  outline: 2px solid var(--ovcp-primary);
+  outline-offset: 3px;
 }
 
-.input:focus {
+.status-running {
+  color: var(--ovcp-success);
+}
+
+.status-stopped {
+  color: var(--ovcp-text-secondary);
+}
+
+.status-error {
+  color: var(--ovcp-error);
+}
+
+.status-warning {
+  color: var(--ovcp-warning);
+}
+
+.status-info {
+  color: var(--ovcp-info);
+}
+
+.mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+}
+
+/* Native form controls — forçado ao tema dark OpenVCP */
+input,
+select,
+textarea {
+  background-color: var(--ovcp-bg) !important;
+  color: var(--ovcp-text) !important;
+  border: 1px solid var(--ovcp-border) !important;
+  border-radius: var(--ovcp-radius-md);
+  padding: 6px 10px;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--ovcp-text-tertiary);
+}
+
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--ovcp-primary) !important;
+  box-shadow: 0 0 0 3px var(--ovcp-focus-glow);
   outline: none;
-  border-color: var(--mineral-iris-blue);
 }
 
-.table {
-  width: 100%;
+select option {
+  background-color: var(--ovcp-bg-deep-1);
+  color: var(--ovcp-text);
+}
+
+input[type='checkbox'] {
+  accent-color: var(--ovcp-primary);
+}
+
+table {
+  color: var(--ovcp-text);
+  background-color: var(--ovcp-card);
   border-collapse: collapse;
 }
 
-.table th,
-.table td {
-  padding: 10px 12px;
-  text-align: left;
-  border-bottom: 1px solid var(--mineral-iris-border);
-}
-
-.table th {
+th {
+  background-color: var(--ovcp-bg-deep-1);
+  color: var(--ovcp-text-secondary);
   font-weight: 600;
-  color: var(--mineral-iris-text-muted);
-  font-size: 12px;
-  text-transform: uppercase;
+  text-align: left;
 }
 
-.table tr:hover td {
-  background-color: rgba(255, 255, 255, 0.02);
+th, td {
+  border: 1px solid var(--ovcp-border);
+  padding: 8px 10px;
 }
 
-.card {
-  background-color: var(--mineral-iris-surface);
-  border: 1px solid var(--mineral-iris-border);
-  border-radius: 8px;
+tr:hover {
+  background-color: var(--ovcp-hover);
+}
+
+button {
+  background-color: var(--ovcp-bg-deep-1);
+  color: var(--ovcp-text);
+  border: 1px solid var(--ovcp-border);
+  border-radius: var(--ovcp-radius-md);
+  padding: 5px 12px;
+  cursor: pointer;
+}
+
+button:hover {
+  border-color: var(--ovcp-primary);
+  color: var(--ovcp-primary-hover);
+}
+
+label {
+  color: var(--ovcp-text);
+}
+
+/* Utilitários OpenDPP */
+.ovdp-page {
+  min-height: calc(100vh - 136px);
+  background: var(--ovcp-bg);
+}
+
+.ovdp-card {
+  background: var(--ovcp-card);
+  border: 1px solid var(--ovcp-border);
+  border-radius: var(--ovcp-radius-md);
   padding: 16px;
-  margin-bottom: 16px;
 }
 
-.card-title {
+.ovdp-card-header {
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ovcp-border);
+}
+
+.ovdp-card-title {
   font-size: 16px;
   font-weight: 600;
-  margin-bottom: 12px;
-  color: var(--mineral-iris-text);
+  color: var(--ovcp-text);
+  margin: 0 0 4px 0;
 }
 
-.stat-card {
-  background-color: var(--mineral-iris-surface);
-  border: 1px solid var(--mineral-iris-border);
-  border-radius: 8px;
-  padding: 16px;
+.ovdp-card-subtitle {
+  font-size: 12px;
+  color: var(--ovcp-text-secondary);
+  margin: 0;
+}
+
+.ovdp-empty-state {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  padding: 60px 24px;
+  color: var(--ovcp-text-secondary);
+  text-align: center;
 }
 
-.stat-value {
-  font-size: 24px;
-  font-weight: 700;
-  color: var(--mineral-iris-text);
-}
-
-.stat-label {
-  font-size: 12px;
-  color: var(--mineral-iris-text-muted);
-}
-
-.stat-trend {
-  font-size: 11px;
-  font-weight: 500;
-}
-
-.stat-trend.up {
-  color: var(--mineral-iris-success);
-}
-
-.stat-trend.down {
-  color: var(--mineral-iris-danger);
-}
-
-.badge {
+.ovdp-badge {
   display: inline-flex;
   align-items: center;
   padding: 2px 8px;
@@ -182,128 +269,26 @@ button {
   font-weight: 600;
 }
 
-.badge-success {
-  background-color: rgba(16, 185, 129, 0.15);
-  color: var(--mineral-iris-success);
+.ovdp-badge-success {
+  background: var(--ovcp-success-bg);
+  color: var(--ovcp-success);
+  border: 1px solid var(--ovcp-success-border);
 }
 
-.badge-warning {
-  background-color: rgba(245, 158, 11, 0.15);
-  color: var(--mineral-iris-warning);
+.ovdp-badge-error {
+  background: var(--ovcp-error-bg);
+  color: var(--ovcp-error);
+  border: 1px solid var(--ovcp-error-border);
 }
 
-.badge-danger {
-  background-color: rgba(239, 68, 68, 0.15);
-  color: var(--mineral-iris-danger);
+.ovdp-badge-warning {
+  background: var(--ovcp-warning-bg);
+  color: var(--ovcp-warning);
+  border: 1px solid var(--ovcp-warning-border);
 }
 
-.badge-info {
-  background-color: rgba(37, 99, 235, 0.15);
-  color: var(--mineral-iris-blue);
-}
-
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 16px 24px;
-  border-bottom: 1px solid var(--mineral-iris-border);
-  background-color: var(--mineral-iris-dark);
-}
-
-.header-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--mineral-iris-text);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.header-subtitle {
-  font-size: 12px;
-  color: var(--mineral-iris-text-muted);
-}
-
-.main {
-  padding: 24px;
-  max-width: 1400px;
-  margin: 0 auto;
-}
-
-.section-title {
-  font-size: 20px;
-  font-weight: 600;
-  margin-bottom: 16px;
-  color: var(--mineral-iris-text);
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 48px 24px;
-  text-align: center;
-  color: var(--mineral-iris-text-muted);
-}
-
-.spinner {
-  display: inline-block;
-  width: 20px;
-  height: 20px;
-  border: 2px solid var(--mineral-iris-border);
-  border-top-color: var(--mineral-iris-blue);
-  border-radius: 50%;
-  animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-.alert {
-  padding: 10px 12px;
-  border-radius: 6px;
-  margin-bottom: 16px;
-  font-size: 13px;
-}
-
-.alert-error {
-  background-color: rgba(239, 68, 68, 0.1);
-  border: 1px solid var(--mineral-iris-danger);
-  color: var(--mineral-iris-danger);
-}
-
-.alert-success {
-  background-color: rgba(16, 185, 129, 0.1);
-  border: 1px solid var(--mineral-iris-success);
-  color: var(--mineral-iris-success);
-}
-
-.nav {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 24px;
-  border-bottom: 1px solid var(--mineral-iris-border);
-  padding-bottom: 12px;
-}
-
-.nav-link {
-  padding: 8px 16px;
-  border-radius: 6px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--mineral-iris-text-muted);
-  border: 1px solid transparent;
-}
-
-.nav-link.active {
-  color: var(--mineral-iris-text);
-  border-color: var(--mineral-iris-blue);
-  background-color: rgba(37, 99, 235, 0.1);
-}
-
-.nav-link:hover {
-  color: var(--mineral-iris-text);
+.ovdp-badge-info {
+  background: var(--ovcp-info-bg);
+  color: var(--ovcp-info);
+  border: 1px solid var(--ovcp-info-border);
 }

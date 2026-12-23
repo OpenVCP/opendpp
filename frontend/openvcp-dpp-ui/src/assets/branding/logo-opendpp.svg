@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="36" viewBox="0 0 120 36" fill="none">
+  <defs>
+    <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" style="stop-color:#C3A6F1;stop-opacity:1" />
+      <stop offset="100%" style="stop-color:#9676C5;stop-opacity:1" />
+    </linearGradient>
+  </defs>
+  <!-- OpenDPP shield icon -->
+  <path d="M10 6 L10 14 L4 14 L4 8 L8 4 L12 8 L12 14 L6 14 L6 6 Z" fill="url(#grad1)" />
+  <path d="M8 16 L8 24 L2 24 L2 18 L6 14 L10 18 L10 24 L4 24 Z" fill="#79629B" opacity="0.6" />
+  <!-- D for Data -->
+  <path d="M30 6 H38 V14 H34 C31 14 28 14 28 18 C28 22 31 22 34 22 H38 V30 H30 Z" fill="url(#grad1)" />
+  <!-- P for Protection -->
+  <path d="M42 6 H50 V14 H46 C43 14 40 14 40 18 C40 22 43 22 46 22 H50 V30 H42 Z" fill="url(#grad1)" />
+  <!-- P for Platform -->
+  <path d="M54 6 H62 V14 H56 C53 14 50 14 50 18 C50 22 53 22 56 22 H62 V30 H54 Z" fill="#D7C1F7" />
+</svg>
