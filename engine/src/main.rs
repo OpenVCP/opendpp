@@ -6,6 +6,7 @@
 use opendpp_engine::{
     crypto::{Crypto, EncryptionAlgorithm},
     pipeline::BackupPipeline,
+    qemu::QmpClient,
     storage::LocalStorage,
 };
 use sha2::Digest;
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
         "verify" => verify(),
         "process" => process_cmd(&args),
         "store-test" => store_test(),
+        "qemu" => qemu_cmd(&args),
         _ => {
             eprintln!("opendpp-engine: comando desconhecido '{}'", args[1]);
             print_usage();
@@ -47,6 +49,7 @@ fn print_usage() {
     eprintln!("  verify      - Verificar integridade dos primitives");
     eprintln!("  process     - Processar um arquivo através do pipeline");
     eprintln!("  store-test  - Testar storage local de chunks");
+    eprintln!("  qemu        - Consultar integração QEMU/KVM (preflight da Fase 2)");
 }
 
 fn preflight() -> ExitCode {
@@ -170,6 +173,95 @@ fn process_cmd(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("opendpp-engine: falha no processamento: {}", e);
             ExitCode::from(1)
+        }
+    }
+}
+
+fn qemu_cmd(args: &[String]) -> ExitCode {
+    if args.len() < 3 {
+        eprintln!("usage: opendpp-engine qemu <status|drives> [qmp-socket] [vm-name]");
+        return ExitCode::from(2);
+    }
+
+    let subcommand = &args[2];
+
+    match subcommand.as_str() {
+        "status" => {
+            let socket = args.get(3).map(PathBuf::from);
+            match socket {
+                Some(s) => {
+                    let mut client = QmpClient::new();
+                    match client.connect(&s) {
+                        Ok(()) => {
+                            println!(
+                                "QEMU/KVM conectado via {:?} (QMP {})",
+                                s,
+                                client.qmp_version().unwrap_or("desconhecida")
+                            );
+                            println!("status=connected");
+                            client.disconnect();
+                            ExitCode::SUCCESS
+                        }
+                        Err(e) => {
+                            println!("QEMU/KVM não disponível: {}", e);
+                            println!("status=unavailable");
+                            ExitCode::from(1)
+                        }
+                    }
+                }
+                None => {
+                    println!("QEMU/KVM não configurado (informe o socket QMP)");
+                    println!("status=unconfigured");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "drives" => {
+            let socket = args.get(3).map(PathBuf::from);
+            let vm_name = args.get(4).cloned().unwrap_or_else(|| "default".to_string());
+            match socket {
+                Some(s) => {
+                    let mut client = QmpClient::new();
+                    match client.connect(&s) {
+                        Ok(()) => {
+                            match client.query_block() {
+                                Ok(drives) => {
+                                    println!("Block devices da VM '{}':", vm_name);
+                                    for d in &drives {
+                                        println!(
+                                            "  device={} qdev={}",
+                                            d.device, d.qdev
+                                        );
+                                    }
+                                    println!("status=connected");
+                                    client.disconnect();
+                                    ExitCode::SUCCESS
+                                }
+                                Err(e) => {
+                                    println!("Não foi listar drives: {}", e);
+                                    client.disconnect();
+                                    ExitCode::from(1)
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            println!("QEMU/KVM não disponível: {}", e);
+                            ExitCode::from(1)
+                        }
+                    }
+                }
+                None => {
+                    println!("QEMU/KVM não configurado (informe o socket QMP)");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        _ => {
+            eprintln!(
+                "opendpp-engine: subcomando desconhecido '{}' (use status ou drives)",
+                subcommand
+            );
+            ExitCode::from(2)
         }
     }
 }

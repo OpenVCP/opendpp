@@ -12,6 +12,7 @@ pub mod crypto;
 pub mod dedup;
 pub mod manifest;
 pub mod pipeline;
+pub mod qemu;
 pub mod storage;
 pub mod verification;
 
@@ -21,6 +22,10 @@ pub use crypto::Crypto;
 pub use dedup::DedupIndex;
 pub use manifest::Manifest;
 pub use pipeline::BackupPipeline;
+pub use qemu::{
+    BackupMode, BackupType, BlockDeviceInfo, BlockJobStatus, DirtyBitmapInfo, DriveFormat,
+    QmpClient, SnapshotInfo, VmBackupConfig, VmBackupEngine,
+};
 pub use storage::LocalStorage;
 pub use verification::Verifier;
 
