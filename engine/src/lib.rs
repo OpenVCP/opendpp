@@ -12,15 +12,17 @@ pub mod crypto;
 pub mod dedup;
 pub mod manifest;
 pub mod pipeline;
+pub mod repository;
 pub mod storage;
 pub mod verification;
 
-pub use chunker::{Chunk, Chunker, ChunkingStrategy};
+pub use chunker::{Chunk, ChunkParams, Chunker, ChunkingStrategy};
 pub use compression::Compressor;
 pub use crypto::Crypto;
 pub use dedup::DedupIndex;
 pub use manifest::Manifest;
 pub use pipeline::BackupPipeline;
+pub use repository::Repository;
 pub use storage::LocalStorage;
 pub use verification::Verifier;
 

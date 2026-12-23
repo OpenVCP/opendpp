@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+/// Versão do formato de manifesto. Incrementada sempre que a estrutura
+/// ou a semântica do manifesto mudar; permite leitura retrocompatível.
+pub const MANIFEST_FORMAT_VERSION: u16 = 1;
+
 /// Um manifesto de backup produzido por uma execução de engine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Manifest {
@@ -21,6 +25,8 @@ pub struct Manifest {
     pub stored_size: u64,
     pub compression_ratio: f64,
     pub encryption_algorithm: Option<String>,
+    /// Versão do formato do manifesto (crypto agility).
+    pub format_version: u16,
     pub checksum_sha256: String, // hash do próprio manifesto para integridade
 }
 
@@ -40,6 +46,8 @@ pub struct ManifestChunk {
 pub enum ManifestError {
     #[error("invalid manifest checksum")]
     InvalidChecksum,
+    #[error("unsupported manifest format version {0}, supported {1}")]
+    UnsupportedVersion(u16, u16),
     #[error("chunk not found: {0}")]
     ChunkNotFound(String),
     #[error("serialization error: {0}")]
@@ -56,8 +64,14 @@ impl Manifest {
         Ok(sha256_hex(&serialized))
     }
 
-    /// Valida a integridade do manifesto comparando o checksum armazenado.
+    /// Valida a integridade e a versão do manifesto.
     pub fn validate(&self) -> Result<(), ManifestError> {
+        if self.format_version != MANIFEST_FORMAT_VERSION {
+            return Err(ManifestError::UnsupportedVersion(
+                self.format_version,
+                MANIFEST_FORMAT_VERSION,
+            ));
+        }
         let expected = self.compute_checksum()?;
         if self.checksum_sha256 != expected {
             return Err(ManifestError::InvalidChecksum);
@@ -110,6 +124,7 @@ mod tests {
             stored_size: 2080,
             compression_ratio: 0.5,
             encryption_algorithm: Some("AES-256-GCM".into()),
+            format_version: MANIFEST_FORMAT_VERSION,
             checksum_sha256: String::new(),
         };
         let checksum = manifest.compute_checksum().unwrap();
@@ -121,5 +136,9 @@ mod tests {
         let mut corrupted = validated.clone();
         corrupted.checksum_sha256 = "0".repeat(64);
         assert!(corrupted.validate().is_err());
+        // Versão não suportada deve falhar.
+        let mut bad_version = validated.clone();
+        bad_version.format_version = 999;
+        assert!(bad_version.validate().is_err());
     }
 }
