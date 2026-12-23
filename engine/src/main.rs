@@ -13,6 +13,7 @@ use opendpp_engine::{
     dedup::DedupEntry,
     manifest::{Manifest, ManifestChunk, MANIFEST_FORMAT_VERSION},
     pipeline::BackupPipeline,
+    qemu::QemuContext,
     repository::Repository,
     storage::LocalStorage,
     verification::{Verifier, VerifyMode},
@@ -46,6 +47,7 @@ fn main() -> ExitCode {
         "restore" => restore_cmd(&args),
         "gc" => gc_cmd(&args),
         "repository" => repository_cmd(&args),
+        "qemu" => qemu_cmd(&args),
         "selftest" => selftest_cmd(&args),
         _ => {
             eprintln!("opendpp-engine: comando desconhecido '{}'", args[1]);
@@ -67,6 +69,7 @@ fn print_usage() {
     eprintln!("  restore     - Restaurar um recovery point para um arquivo");
     eprintln!("  gc          - Executar garbage collection no repository");
     eprintln!("  repository  - Listar/criar repositories");
+    eprintln!("  qemu        - Consultar integração QEMU/KVM (preflight)");
     eprintln!("  store-test  - Testar storage local de chunks");
     eprintln!("  selftest    - Executar critério de aceitação (seção 35)");
 }
@@ -540,6 +543,72 @@ fn repository_cmd(args: &[String]) -> ExitCode {
         _ => {
             eprintln!(
                 "opendpp-engine: subcomando desconhecido '{}' (use list ou create)",
+                subcommand
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// qemu: consultar integração QEMU/KVM (preflight da Fase 2).
+// ---------------------------------------------------------------------------
+fn qemu_cmd(args: &[String]) -> ExitCode {
+    if args.len() < 3 {
+        eprintln!("usage: opendpp-engine qemu <status|drives> [vm-name]");
+        return ExitCode::from(2);
+    }
+
+    let subcommand = &args[2];
+
+    match subcommand.as_str() {
+        "status" => {
+            let mut ctx = QemuContext::new();
+            let socket = args.get(3).map(PathBuf::from);
+            match socket {
+                Some(s) => match ctx.connect(&s) {
+                    Ok(()) => {
+                        println!("QEMU/KVM conectado via {:?}", s);
+                        println!("status=connected");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        println!("QEMU/KVM não disponível: {}", e);
+                        println!("status=unavailable");
+                        ExitCode::from(1)
+                    }
+                },
+                None => {
+                    println!("QEMU/KVM não configurado (sem socket QMP informado)");
+                    println!("status=unconfigured");
+                    ExitCode::from(1)
+                }
+            }
+        }
+        "drives" => {
+            let vm_name = args.get(3).cloned().unwrap_or_else(|| "default".to_string());
+            let mut ctx = QemuContext::new();
+            let _ = vm_name;
+            match ctx.list_drives() {
+                Ok(drives) => {
+                    println!("Drives da VM '{}':", vm_name);
+                    for d in &drives {
+                        println!(
+                            "  device={} file={:?} format={:?} size={} bytes",
+                            d.device, d.file, d.format, d.size_bytes
+                        );
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    println!("Não foi listar drives da VM '{}': {}", vm_name, e);
+                    ExitCode::from(1)
+                }
+            }
+        }
+        _ => {
+            eprintln!(
+                "opendpp-engine: subcomando desconhecido '{}' (use status ou drives)",
                 subcommand
             );
             ExitCode::from(2)
