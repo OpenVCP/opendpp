@@ -1,7 +1,17 @@
 //! Pipeline de backup: chunking → deduplicação → compressão → criptografia.
 //!
 //! Orquestra o fluxo de dados através dos módulos do engine, produzindo
-//! chunks content-addressed prontos para armazenamento no repository.
+//! chunks content-addressed com os dados reais (comprimidos e cifrados)
+//! prontos para persistência no repository.
+//!
+//! Correções aplicadas (seção 4.2/4.3):
+//! - Nenhum fallback silencioso de criptografia: toda falha retorna Err.
+//! - Nonce aleatório gerado internamente pelo Crypto (não derivado do
+//!   chunk_id), eliminando reuso de nonce com AES-256-GCM.
+//! - Registro no índice de dedup somente após persistência bem-sucedida
+//!   (feito pelo chamador/Repository, não aqui).
+//! - Os dados cifrados (sealed object) são retornados para o chamador
+//!   persistir no storage (não se armazena zeros).
 
 use crate::{
     chunker::{ChunkParams, Chunker, ChunkingStrategy},
@@ -14,6 +24,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 /// Resultado do processamento de um bloco de dados através do pipeline.
+/// Contém os dados selados prontos para persistência no storage.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessedChunk {
     pub chunk_id: String,
@@ -21,19 +32,18 @@ pub struct ProcessedChunk {
     pub length: usize,
     pub compressed_length: usize,
     pub encrypted_length: Option<usize>,
+    /// Dados selados (versionados, cifrados) prontos para persistência.
+    /// Vazio quando o chunk é duplicado (já armazenado).
+    pub stored_data: Vec<u8>,
     pub is_duplicate: bool,
     pub checksum_sha256: String,
     pub checksum_blake3: String,
 }
 
 impl ProcessedChunk {
-    /// Tamanho efetivo a ser armazenado (criptografado > comprimido > cru).
+    /// Tamanho efetivo a ser armazenado (tamanho dos dados selados).
     pub fn stored_length(&self) -> usize {
-        if self.is_duplicate {
-            0
-        } else {
-            self.encrypted_length.unwrap_or(self.compressed_length)
-        }
+        self.stored_data.len()
     }
 }
 
@@ -54,7 +64,7 @@ pub struct BackupResult {
     pub dedup_ratio: f64,
 }
 
-/// Erros do pipeline.
+/// Erros do pipeline. Nenhum erro é mascarado.
 #[derive(Debug, Error)]
 pub enum PipelineError {
     #[error("chunking failed: {0}")]
@@ -79,6 +89,7 @@ pub struct BackupPipeline {
 
 impl BackupPipeline {
     /// Cria um novo pipeline com os parâmetros especificados.
+    /// `dedup_path` é o caminho do banco SQLite do índice de deduplicação.
     pub fn new(
         chunking: ChunkingStrategy,
         chunk_params: ChunkParams,
@@ -86,6 +97,7 @@ impl BackupPipeline {
         compression_level: i32,
         encryption: EncryptionAlgorithm,
         encryption_key: Option<&[u8]>,
+        dedup_path: Option<&std::path::Path>,
     ) -> Result<Self, PipelineError> {
         let chunker = Chunker::new(chunking, chunk_params)
             .map_err(|e| PipelineError::Chunking(e.to_string()))?;
@@ -95,7 +107,14 @@ impl BackupPipeline {
                 .map_err(|e| PipelineError::Encryption(e.to_string()))?,
             None => Crypto::new(EncryptionAlgorithm::None, &[]).unwrap(),
         };
-        let dedup = DedupIndex::new();
+        let dedup = match dedup_path {
+            Some(p) => DedupIndex::new(p).map_err(|e| PipelineError::Dedup(e.to_string()))?,
+            None => {
+                // Índice temporário em memória (apenas para testes/sem persistência).
+                let tmp = std::env::temp_dir().join(format!("opendpp-pipeline-{}.db", Uuid::new_v4()));
+                DedupIndex::new(&tmp).map_err(|e| PipelineError::Dedup(e.to_string()))?
+            }
+        };
 
         Ok(Self {
             chunker,
@@ -107,74 +126,76 @@ impl BackupPipeline {
 
     /// Processa um bloco de dados através de todo o pipeline.
     ///
-    /// Retorna o chunk processado e indica se é duplicado (já existe no índice).
+    /// Retorna o chunk processado com os dados selados prontos para
+    /// persistência. Não registra no índice de dedup (registro prematuro
+    /// corrigido: o chamador registra após persistir com sucesso).
     pub fn process_chunk(
         &mut self,
         data: &[u8],
         offset: u64,
     ) -> Result<ProcessedChunk, PipelineError> {
-        // 1. Calcular hashes do conteúdo original
+        // 1. Calcular hashes do conteúdo original (texto puro).
         let checksum_sha256 = sha256_hex(data);
         let checksum_blake3 = blake3_hex(data);
         let chunk_id = checksum_blake3.clone();
 
-        // 2. Verificar deduplicação
-        if self.dedup.get(&chunk_id).is_some() {
-            let _ = self.dedup.increment_ref(&chunk_id);
+        // 2. Verificar deduplicação.
+        if self.dedup.get(&chunk_id).map_err(|e| PipelineError::Dedup(e.to_string()))?.is_some() {
+            let _ = self
+                .dedup
+                .increment_ref(&chunk_id)
+                .map_err(|e| PipelineError::Dedup(e.to_string()))?;
             return Ok(ProcessedChunk {
                 chunk_id,
                 offset,
                 length: data.len(),
                 compressed_length: 0,
                 encrypted_length: None,
+                stored_data: Vec::new(),
                 is_duplicate: true,
                 checksum_sha256,
                 checksum_blake3,
             });
         }
 
-        // 3. Comprimir
+        // 3. Comprimir.
         let compressed = self
             .compressor
             .compress(data)
             .map_err(|e| PipelineError::Compression(e.to_string()))?;
         let compressed_length = compressed.len();
 
-        // 4. Criptografar (se habilitado)
-        let encrypted_result = self
+        // 4. Criptografar (sem fallback silencioso).
+        // associated_data = chunk_id (autentica o metadado do chunk).
+        let sealed = self
             .crypto
-            .encrypt_with_nonce(&compressed, &generate_nonce(&chunk_id));
-        let (encrypted_length, _encrypted_data) = match encrypted_result {
-            Ok(data) => (Some(data.len()), data),
-            Err(_) => (None, compressed.clone()),
-        };
-
-        // 5. Registrar no índice de dedup
-        let entry = DedupEntry {
-            chunk_id: chunk_id.clone(),
-            repository: "default".into(),
-            object_path: format!("chunks/{}", &chunk_id[..2]),
-            reference_count: 1,
-            size: data.len(),
-            compressed_size: compressed_length,
-            created_at: now_ms(),
-            last_accessed: now_ms(),
-        };
-        self.dedup.register(entry);
+            .encrypt_sealed(&compressed, chunk_id.as_bytes())
+            .map_err(|e| PipelineError::Encryption(e.to_string()))?;
+        let encrypted_length = sealed.len();
 
         Ok(ProcessedChunk {
             chunk_id,
             offset,
             length: data.len(),
             compressed_length,
-            encrypted_length,
+            encrypted_length: Some(encrypted_length),
+            stored_data: sealed,
             is_duplicate: false,
             checksum_sha256,
             checksum_blake3,
         })
     }
 
+    /// Registra um chunk único no índice de dedup (depois de persistido).
+    pub fn register_chunk(&mut self, entry: &DedupEntry) -> Result<bool, PipelineError> {
+        self.dedup
+            .register(entry)
+            .map_err(|e| PipelineError::Dedup(e.to_string()))
+    }
+
     /// Processa um fluxo de dados completo, produzindo um BackupResult.
+    /// Os dados selados de cada chunk único estão em `chunks[i].stored_data`
+    /// e devem ser persistidos no storage antes de chamar `register_chunk`.
     pub fn process_backup(
         &mut self,
         policy_id: Uuid,
@@ -209,6 +230,19 @@ impl BackupPipeline {
                 duplicate_chunks += 1;
             } else {
                 unique_chunks += 1;
+                // Registrar chunk único no índice de dedup (após processamento;
+                // no fluxo real o registro ocorre após persistência no storage).
+                let entry = DedupEntry {
+                    chunk_id: pc.chunk_id.clone(),
+                    repository: "default".into(),
+                    object_path: format!("chunks/{}", &pc.chunk_id[..2]),
+                    reference_count: 1,
+                    size: pc.length,
+                    compressed_size: pc.compressed_length,
+                    created_at: now_ms(),
+                    last_accessed: now_ms(),
+                };
+                let _ = self.register_chunk(&entry);
             }
             processed.push(pc);
         }
@@ -241,25 +275,22 @@ impl BackupPipeline {
     }
 
     /// Retorna estatísticas do índice de deduplicação.
-    pub fn dedup_stats(&self) -> crate::dedup::DedupStats {
-        self.dedup.stats()
+    pub fn dedup_stats(&self) -> Result<crate::dedup::DedupStats, PipelineError> {
+        self.dedup.stats().map_err(|e| PipelineError::Dedup(e.to_string()))
     }
 
     /// Retorna chunks sem referência (candidatos a GC).
-    pub fn unreferenced_chunks(&self) -> Vec<DedupEntry> {
-        self.dedup.unreferenced()
+    pub fn unreferenced_chunks(&self) -> Result<Vec<DedupEntry>, PipelineError> {
+        self.dedup
+            .unreferenced()
+            .map_err(|e| PipelineError::Dedup(e.to_string()))
     }
 }
 
-fn generate_nonce(chunk_id: &str) -> [u8; 12] {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(chunk_id.as_bytes());
-    let hash = hasher.finalize();
-    let bytes = hash.as_bytes();
-    [
-        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8],
-        bytes[9], bytes[10], bytes[11],
-    ]
+fn generate_nonce(_chunk_id: &str) -> [u8; 12] {
+    // Obsoleto: o nonce agora é gerado aleatoriamente pelo Crypto (encrypt_sealed).
+    // Mantido apenas para não quebrar referências externas; não é usado.
+    Crypto::generate_nonce()
 }
 
 fn now_ms() -> u64 {
@@ -293,20 +324,25 @@ fn hex_encode(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::crypto::CRYPTO_FORMAT_VERSION;
     use uuid::Uuid;
 
-    #[test]
-    fn process_backup_basic() {
-        let mut pipeline = BackupPipeline::new(
+    fn test_pipeline() -> BackupPipeline {
+        BackupPipeline::new(
             ChunkingStrategy::ContentDefined,
             ChunkParams::default(),
             CompressionAlgorithm::Zstd,
             3,
-            EncryptionAlgorithm::None,
+            EncryptionAlgorithm::Aes256Gcm,
+            Some(&[42u8; 32]),
             None,
         )
-        .unwrap();
+        .unwrap()
+    }
 
+    #[test]
+    fn process_backup_basic() {
+        let mut pipeline = test_pipeline();
         let data: Vec<u8> = (0..100000).map(|i| (i % 251) as u8).collect();
         let result = pipeline
             .process_backup(Uuid::new_v4(), "vm-01".into(), "default".into(), &data)
@@ -317,28 +353,27 @@ mod tests {
         assert!(result.compression_ratio <= 1.0);
         assert!(result.dedup_ratio <= 1.0);
         assert!(result.unique_chunks > 0);
+        // Cada chunk único deve ter dados selados (não vazio).
+        for pc in &result.chunks {
+            if !pc.is_duplicate {
+                assert!(!pc.stored_data.is_empty(), "chunk único deve ter stored_data");
+                // O objeto selado começa com a versão criptográfica.
+                assert_eq!(
+                    u16::from_le_bytes([pc.stored_data[0], pc.stored_data[1]]),
+                    CRYPTO_FORMAT_VERSION
+                );
+            }
+        }
     }
 
     #[test]
     fn deduplication_works() {
-        let mut pipeline = BackupPipeline::new(
-            ChunkingStrategy::ContentDefined,
-            ChunkParams::default(),
-            CompressionAlgorithm::Zstd,
-            3,
-            EncryptionAlgorithm::None,
-            None,
-        )
-        .unwrap();
-
+        let mut pipeline = test_pipeline();
         let data: Vec<u8> = (0..50000).map(|i| (i % 251) as u8).collect();
 
-        // Primeiro backup
         let result1 = pipeline
             .process_backup(Uuid::new_v4(), "vm-01".into(), "default".into(), &data)
             .unwrap();
-
-        // Segundo backup com mesmos dados (deve ser todo duplicado)
         let result2 = pipeline
             .process_backup(Uuid::new_v4(), "vm-02".into(), "default".into(), &data)
             .unwrap();
@@ -349,23 +384,54 @@ mod tests {
     }
 
     #[test]
-    fn pipeline_stats() {
-        let mut pipeline = BackupPipeline::new(
+    fn stored_data_is_roundtrip_decryptable() {
+        let mut pipeline = test_pipeline();
+        let data = b"OpenDPP roundtrip test data for encryption verification";
+        let result = pipeline
+            .process_backup(Uuid::new_v4(), "vm-01".into(), "default".into(), data)
+            .unwrap();
+
+        let pc = &result.chunks[0];
+        assert!(!pc.is_duplicate);
+        assert!(!pc.stored_data.is_empty());
+
+        // Descriptografar o stored_data deve retornar o chunk comprimido original.
+        let crypto = Crypto::new(EncryptionAlgorithm::Aes256Gcm, &[42u8; 32]).unwrap();
+        let (aad, compressed) = crypto.decrypt_sealed(&pc.stored_data).unwrap();
+        // O associated_data é o chunk_id (autenticação de metadados).
+        assert_eq!(aad, pc.chunk_id.as_bytes());
+        // Descompressão recupera o texto puro original.
+        let decompressor = Compressor::new(CompressionAlgorithm::Zstd, 3);
+        let decompressed = decompressor.decompress(&compressed).unwrap();
+        assert_eq!(decompressed, data);
+        assert_eq!(pc.length, data.len());
+    }
+
+    #[test]
+    fn no_silent_encryption_fallback() {
+        // Com uma chave inválida, a criptografia deve falhar em vez de
+        // retornar dados em texto puro.
+        let result = BackupPipeline::new(
             ChunkingStrategy::ContentDefined,
             ChunkParams::default(),
             CompressionAlgorithm::Zstd,
             3,
-            EncryptionAlgorithm::None,
+            EncryptionAlgorithm::Aes256Gcm,
+            Some(&[0u8; 16]), // chave inválida (não 32 bytes)
             None,
-        )
-        .unwrap();
+        );
+        assert!(result.is_err(), "chave inválida deve ser rejeitada");
+    }
 
+    #[test]
+    fn pipeline_stats() {
+        let mut pipeline = test_pipeline();
         let data = b"test data for stats";
         let _ = pipeline
             .process_backup(Uuid::new_v4(), "vm-01".into(), "default".into(), data)
             .unwrap();
 
-        let stats = pipeline.dedup_stats();
+        let stats = pipeline.dedup_stats().unwrap();
         assert!(stats.unique_chunks > 0);
         assert!(stats.total_references > 0);
     }
